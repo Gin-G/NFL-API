@@ -53,6 +53,16 @@ SLATES = {
 }
 
 
+_FANDUEL_TEAM = {"JAC": "JAX", "LAR": "LA", "WSH": "WAS", "LVR": "LV", "OAK": "LV",
+                 "SD": "LAC", "STL": "LA", "WFT": "WAS"}
+
+
+def _schedule_team(code) -> str:
+    """A FanDuel team code in the schedule's (nflverse's) spelling."""
+    code = str(code or "").strip().upper()
+    return _FANDUEL_TEAM.get(code, code)
+
+
 def _slate_teams(db, season: int, week: int, slate: str):
     """``(teams, games)`` for a slate, or ``(None, [])`` to mean no filtering."""
     if slate == "all":
@@ -978,7 +988,10 @@ async def build_lineups(
         # contest means dropping the games it does not include.
         teams, games = _slate_teams(db, season, week, slate)
     if teams is not None and "Team" in salaries.columns:
-        salaries = salaries[salaries["Team"].astype(str).str.upper().isin(teams)]
+        # FanDuel's JAC/LAR/WSH against the schedule's JAX/LA/WAS. Compared raw,
+        # a whole team drops off the slate without a word (the 2026 wk12 main
+        # slate lost every Jaguar, its chalk RB among them).
+        salaries = salaries[salaries["Team"].map(_schedule_team).isin(teams)]
         if salaries.empty:
             raise HTTPException(
                 status_code=422,

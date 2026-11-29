@@ -359,6 +359,27 @@ class TestSlates:
         resp = _post(client, num_lineups=1, slate="main")
         assert resp.status_code == 422
 
+    def test_fanduel_team_codes_are_not_dropped_from_a_slate(self, client, db_session):
+        # FanDuel writes JAC/LAR/WSH; the schedule writes JAX/LA/WAS. Compared
+        # raw, the 2026 wk12 main slate silently lost every Jaguar.
+        from database.models import Schedule
+
+        codes = {"BUF": "BUF", "DET": "DET", "ATL": "ATL", "BAL": "JAC", "LA": "LAR",
+                 "CIN": "CIN", "NO": "NO", "ARI": "WSH", "PHI": "PHI", "NYJ": "NYJ",
+                 "DEN": "DEN"}
+        rows = [(n, p, rp, s, f, codes[t], i) for n, p, rp, s, f, t, i in SLATE_ROWS]
+        sched = sorted({"JAX" if c == "JAC" else "LA" if c == "LAR" else
+                        "WAS" if c == "WSH" else c for c in codes.values()})
+        for k in range(0, len(sched), 2):
+            away, home = sched[k], sched[(k + 1) % len(sched)]
+            db_session.add(Schedule(game_id=f"2026_05_{away}_{home}_{k}", season=2026,
+                                    week=5, game_type="REG", gameday="2026-10-18",
+                                    gametime="13:00", away_team=away, home_team=home))
+        db_session.commit()
+        _project(db_session, _board())
+        body = _post(client, csv=_slate_csv(rows), num_lineups=1, slate="main").json()
+        assert body["slate_players"] == len(SLATE_ROWS)
+
     def test_the_response_names_the_games(self, client, db_session):
         self._schedule(db_session)
         _project(db_session, _board())
