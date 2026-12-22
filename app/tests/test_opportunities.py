@@ -170,7 +170,7 @@ def opp_client(_opp_engine, opp_session):
         yield opp_session
 
     app.dependency_overrides[get_db] = _override
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
         yield c
     app.dependency_overrides.clear()
 

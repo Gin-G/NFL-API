@@ -14,6 +14,8 @@ from datetime import datetime
 import logging
 import os
 
+from auth import RequireTokenForWrites
+
 # Import routers
 from api.teams import router as teams_router
 from api.schedules import router as schedules_router
@@ -90,6 +92,10 @@ app = FastAPI(
 
 # Trust X-Forwarded-Proto from nginx ingress (fixes https:// redirects for /dashboard)
 app.add_middleware(ProxySchemeMiddleware)
+
+# Writes need X-API-Token. Added before CORS, so CORS wraps it and browsers can
+# read the 401.
+app.add_middleware(RequireTokenForWrites)
 
 # Add CORS middleware
 app.add_middleware(

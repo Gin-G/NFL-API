@@ -81,7 +81,7 @@ def combined_client(fake_dashboard_dir):
         SPAStaticFiles(directory=str(fake_dashboard_dir), html=True),
         name="dashboard_combined",
     )
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
         yield c
     # Teardown: remove the temporary mount so it does not bleed into other tests
     app.routes[:] = [r for r in app.routes if getattr(r, "name", None) != "dashboard_combined"]
@@ -261,7 +261,7 @@ class TestDashboardIsdirGuard:
         if os.path.isdir(absent_path):
             app.mount("/dashboard", SPAStaticFiles(directory=absent_path, html=True))
         # If we reached here without raising, the guard works
-        with TestClient(app) as c:
+        with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
             assert c.get("/dashboard/").status_code == 404
 
     def test_existing_path_mounts_correctly(self, fake_dashboard_dir):
@@ -274,6 +274,6 @@ class TestDashboardIsdirGuard:
                 "/dashboard",
                 SPAStaticFiles(directory=str(fake_dashboard_dir), html=True),
             )
-        with TestClient(app) as c:
+        with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
             assert c.get("/dashboard/").status_code == 200
             assert EXPECTED_ROOT_DIV in c.get("/dashboard/").text

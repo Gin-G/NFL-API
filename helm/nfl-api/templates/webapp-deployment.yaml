@@ -55,8 +55,17 @@ spec:
         - name: experiments-token
           mountPath: /var/run/secrets/experiments
           readOnly: true
+        # X-API-Token for every write (app/auth.py). Optional so the read-only
+        # API still starts without it; writes then answer 503.
+        - name: admin-token
+          mountPath: /var/run/secrets/admin
+          readOnly: true
       volumes:
       - name: experiments-token
         secret:
           secretName: {{ .Values.webapp.name }}-experiments
+          optional: true
+      - name: admin-token
+        secret:
+          secretName: {{ .Values.webapp.name }}-admin
           optional: true

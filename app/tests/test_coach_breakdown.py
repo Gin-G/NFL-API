@@ -294,7 +294,7 @@ def breakdown_client(_pbp_engine, pbp_session):
         yield pbp_session
 
     app.dependency_overrides[get_db] = _override
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
         yield c
     app.dependency_overrides.clear()
 

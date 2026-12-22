@@ -17,6 +17,9 @@ from sqlalchemy.pool import StaticPool
 # Ensure app directory is on the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+# Writes need the admin token (auth.py); the shared client below sends this one.
+os.environ["ADMIN_TOKEN"] = "test-admin-token"
+
 
 # ---------------------------------------------------------------------------
 # In-memory SQLite DB for tests
@@ -211,7 +214,7 @@ def client(db_session):
         yield db_session
 
     app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Token": "test-admin-token"}) as c:
         yield c
     app.dependency_overrides.clear()
 

@@ -46,6 +46,13 @@ Read production data through the HTTPS API; that is the supported path and it
 is usually faster than the alternatives. Note the exported `KUBECONFIG` env var
 fails auth, so pass `~/.kube/config` explicitly for any `kubectl get`/`logs`.
 
+## Writes need a token
+
+Every request except GET/HEAD/OPTIONS needs `X-API-Token` (`app/auth.py`, a
+middleware, so new endpoints are covered automatically). The token is
+`admin_token` at OpenBao `kv/nfl-api`. Reads are public because NickKnows, Sharp
+Edge, DeFS and WhoYaGot use them. `/experiments/run` keeps its own token.
+
 ## Deploying
 
 Push to `main` runs tests → builds the image → commits an image-tag bump to

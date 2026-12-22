@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import Sidebar from './Sidebar'
 import BottomNav from './BottomNav'
+import TokenDialog from '../TokenDialog'
 
 interface LayoutProps {
   children: ReactNode
@@ -14,6 +15,7 @@ export default function Layout({ children }: LayoutProps) {
         {children}
       </main>
       <BottomNav />
+      <TokenDialog />
     </div>
   )
 }
