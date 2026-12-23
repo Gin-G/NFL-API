@@ -1,0 +1,14 @@
+# Per visitor: 10 requests a second, with bursts up to 100. Cloudflare sets
+# CF-Connecting-IP and overwrites any value the client sends. Calls from inside
+# the cluster to the service itself are not limited.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Values.webapp.name }}-rate-limit
+  namespace: {{ .Release.Namespace }}
+spec:
+  rateLimit:
+    average: 10
+    burst: 100
+    sourceCriterion:
+      requestHeaderName: CF-Connecting-IP
