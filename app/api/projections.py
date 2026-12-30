@@ -209,7 +209,7 @@ def get_projections(
             "data": [],
             "message": (
                 "No projections cached for this query. Run the projections job "
-                "(k8s/projections-cronjob.yaml) or check /projections/status."
+                "(the nfl-api-projections cronjob) or check /projections/status."
             ),
         }
     return {
@@ -593,7 +593,7 @@ def get_projection_accuracy(
             "message": (
                 "No scored projections for this query. Projections are scored "
                 "once a week's actuals load — run scripts.score_projections "
-                "(k8s/projection-accuracy-cronjob.yaml)."
+                "(the nfl-api-projection-accuracy cronjob)."
             ),
         }
 

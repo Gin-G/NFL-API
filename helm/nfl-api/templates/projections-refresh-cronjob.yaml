@@ -36,18 +36,8 @@
 # And 14:00 every listed day: Sun 14:00 sees the late-afternoon inactives.
 # Every run on an ordinary week's Wed/Thu just reuses the cached model.
 #
-# In the CHART rather than in k8s/, where this file sat from 2026-10-28 until
-# 2026-11-10 without ever running: k8s/ waits on a hand `kubectl apply`, and
-# GET /projections/refresh on 2026-11-09 still gave the Wednesday run as the
-# last one, a full Fri/Sat/Sun later. Here it deploys itself on sync, like the
-# db-loader and the lineup scoring. The object keeps the name the k8s/ copy
-# had, so if that copy was ever applied this adopts it instead of starting a
-# second job beside it.
-#
-# It still leans on two things that live outside the chart: the
-# `nfl-api-model-cache` claim (k8s/model-cache-pvc.yaml) and the `cpu-avx`
-# node label. Both already exist, since the Tuesday/Wednesday job and the
-# refresh button use them.
+# Needs the `nfl-api-model-cache` claim (model-cache-pvc.yaml) and a node
+# labelled `cpu-avx`.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

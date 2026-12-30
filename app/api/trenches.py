@@ -28,6 +28,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from database.session import get_db
+
+from .utils import get_current_nfl_season
 from database.models import Schedule
 
 logger = logging.getLogger(__name__)

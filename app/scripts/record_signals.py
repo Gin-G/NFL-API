@@ -13,8 +13,6 @@ import logging
 import sys
 from datetime import datetime
 
-from sqlalchemy import func
-
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
 logger = logging.getLogger("record_signals")
 
@@ -155,8 +153,9 @@ def score(db, season, week):
 
 def main(argv=None):
     from api.utils import get_current_nfl_season
-    from database.models import Base, PlayerProjection, apply_light_migrations
+    from database.models import Base, apply_light_migrations
     from database.session import SessionLocal, engine
+    from scripts.compute_projections import _current_week
 
     argv = list(sys.argv[1:] if argv is None else argv)
     Base.metadata.create_all(engine)
@@ -167,15 +166,10 @@ def main(argv=None):
         if "--week" in argv:
             week = int(argv[argv.index("--week") + 1])
         else:
-            # The board's own upcoming week, which is the week whose signals
-            # are worth freezing -- not a date calculation that can disagree
-            # with what has actually been published.
-            week = db.query(func.max(PlayerProjection.week)).filter(
-                PlayerProjection.season == season).scalar()
-            if week is None:
-                logger.info("no %s board published; nothing to do", season)
-                return 0
-            week = int(week)
+            # The week the projections job calls upcoming. Not the highest week
+            # published: the preseason board fills all eighteen, so that is
+            # week 18 from August on.
+            week = _current_week(season)
         record(db, season, week)
         # Everything still unscored, oldest first: a week whose stats arrived
         # late is not a week to forget about.

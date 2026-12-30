@@ -20,7 +20,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: nfl-api-matchup-signals
-  namespace: nfl-api
+  namespace: {{ .Release.Namespace }}
 spec:
   schedule: "30 13 * * 4,6"
   timeZone: America/Denver
@@ -36,8 +36,8 @@ spec:
           restartPolicy: Never
           containers:
             - name: record-signals
-              image: docker.io/ncging/nfl-api:latest
-              imagePullPolicy: Always
+              image: {{ .Values.webapp.container.image }}
+              imagePullPolicy: {{ .Values.webapp.container.imagePullPolicy }}
               workingDir: /app
               # nfl_projections is installed at run time, the same way the
               # projections job does it: the image ships without it so the web
@@ -53,15 +53,15 @@ spec:
                 - name: PGUSER
                   valueFrom:
                     secretKeyRef:
-                      name: nfl-api-db-app-user
+                      name: {{ .Values.db.appUserSecret }}
                       key: username
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: nfl-api-db-app-user
+                      name: {{ .Values.db.appUserSecret }}
                       key: password
                 - name: DATABASE_URL
-                  value: postgresql+psycopg2://$(PGUSER):$(PGPASSWORD)@nfl-api-db-rw.nfl-api.svc.cluster.local:5432/nfl-api-db
+                  value: postgresql+psycopg2://$(PGUSER):$(PGPASSWORD)@nfl-api-db-rw.{{ .Release.Namespace }}.svc.cluster.local:5432/nfl-api-db
               resources:
                 requests:
                   cpu: "500m"

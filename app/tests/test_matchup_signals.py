@@ -123,7 +123,29 @@ class TestRecord:
         assert kept.projected == pytest.approx(99.0)
 
 
+class TestMain:
+    def test_it_records_the_upcoming_week_not_the_last_one_published(self, monkeypatch):
+        # The preseason board publishes weeks 1-18, so the highest week is always 18.
+        import database.session as session
+        import scripts.compute_projections as cp
+        import scripts.record_signals as rs
+
+        recorded, scored = [], []
+        monkeypatch.setattr(cp, "_current_week", lambda season: 8)
+        monkeypatch.setattr(rs, "record", lambda db, s, w: recorded.append(w))
+        monkeypatch.setattr(rs, "score", lambda db, s, w: scored.append(w))
+        monkeypatch.setattr("database.models.Base.metadata.create_all", lambda engine: None)
+        monkeypatch.setattr("database.models.apply_light_migrations", lambda engine: None)
+        monkeypatch.setattr(session, "SessionLocal",
+                            lambda: type("S", (), {"close": lambda self: None})())
+        assert rs.main([]) == 0
+        assert recorded == [8] and scored == list(range(1, 9))
+
+
 class TestVerdictEndpoint:
+    def test_the_season_defaults_to_the_current_one(self, client, db_session):
+        assert client.get("/trenches/signals").status_code == 200
+
     def test_an_empty_record_says_so(self, client, db_session):
         body = client.get("/trenches/signals?season=2026").json()
         assert body["status"] == "no_data"

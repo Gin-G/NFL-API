@@ -12,10 +12,6 @@
 # that says whether the model earned its keep, since FPPG is free and already
 # on the slate.
 #
-# In the CHART rather than in k8s/ (where the projection-accuracy cronjob
-# lives) so it deploys itself on sync, like the db-loader, instead of waiting
-# on a kubectl apply.
-#
 # Needs nflverse team stats, because defenses are not in `player_stats`. That
 # is a network read and it soft-fails: lineups holding a defense stay partial,
 # the build is not frozen, and the next run finishes it.

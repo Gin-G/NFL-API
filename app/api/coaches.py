@@ -613,7 +613,7 @@ async def get_analytics_status(db: Session = Depends(get_db)):
         return {
             "status": "no_job",
             "message": "No analytics job has been run yet. "
-                       "Apply k8s/analytics-job.yaml to start pre-computation.",
+                       "Run the nfl-api-coach-analytics cronjob by hand to start.",
         }
 
     done = (job.processed_entries or 0) + (job.skipped_entries or 0)

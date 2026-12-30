@@ -409,7 +409,7 @@ async def get_player_breakdown(
         "season": season,
         "message": (
             "No analytics cached for this player. "
-            "Run the player analytics job first: k8s/player-analytics-job.yaml"
+            "Run the nfl-api-player-analytics cronjob by hand first."
         ),
         "data": [],
     }

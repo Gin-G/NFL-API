@@ -55,5 +55,5 @@ NickKnows is a presentation layer over this API. When a page there needs a numbe
 ## Todos
 
 - [ ] Serve every number NickKnows still computes in pandas, so its NFL pages only read the API
-- [ ] Delete the undeployed k8s/ manifests so helm/ is the only deploy path
+- [x] Delete the undeployed k8s/ manifests so helm/ is the only deploy path
 

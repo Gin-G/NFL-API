@@ -7,7 +7,7 @@ can do is ask Kubernetes to run the same job the CronJob runs, which installs
 nfl_projections at runtime and writes to the same tables.
 
 The pod's ServiceAccount is allowed to read that one CronJob and create Jobs in
-its own namespace, and nothing else (k8s/projections-rbac.yaml).
+its own namespace, and nothing else (templates/projections-rbac.yaml in the chart).
 """
 import logging
 import os

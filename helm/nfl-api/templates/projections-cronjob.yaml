@@ -53,7 +53,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: nfl-api-projections
-  namespace: nfl-api
+  namespace: {{ .Release.Namespace }}
   labels:
     app: nfl-api-projections
 spec:
@@ -110,8 +110,8 @@ spec:
             cpu-avx: "true"
           containers:
             - name: projections
-              image: docker.io/ncging/nfl-api:latest
-              imagePullPolicy: Always
+              image: {{ .Values.webapp.container.image }}
+              imagePullPolicy: {{ .Values.webapp.container.imagePullPolicy }}
               workingDir: /app
               command:
                 - /bin/sh
@@ -136,15 +136,15 @@ spec:
                 - name: PGUSER
                   valueFrom:
                     secretKeyRef:
-                      name: nfl-api-db-app-user
+                      name: {{ .Values.db.appUserSecret }}
                       key: username
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: nfl-api-db-app-user
+                      name: {{ .Values.db.appUserSecret }}
                       key: password
                 - name: DATABASE_URL
-                  value: "postgresql+psycopg2://$(PGUSER):$(PGPASSWORD)@nfl-api-db-rw.nfl-api.svc.cluster.local:5432/nfl-api-db"
+                  value: "postgresql+psycopg2://$(PGUSER):$(PGPASSWORD)@nfl-api-db-rw.{{ .Release.Namespace }}.svc.cluster.local:5432/nfl-api-db"
               resources:
                 requests:
                   memory: "2Gi"
