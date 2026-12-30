@@ -727,3 +727,109 @@ class TestCompletedWeeks:
 
     def test_before_any_football(self):
         assert self._weeks("2026-09-01T12:00:00Z") == 0
+
+
+class TestPlayoffWeeks:
+    """nflverse numbers the playoffs 19-22; the job projects them like any week."""
+
+    @staticmethod
+    def _schedule():
+        import pandas as pd
+
+        return pd.DataFrame({
+            "season": [2026] * 4, "week": [18, 18, 19, 19],
+            "game_type": ["REG", "REG", "WC", "WC"],
+            "gameday": ["2027-01-10", "2027-01-10", "2027-01-16", "2027-01-18"],
+            "gametime": ["13:00", "20:20", "16:30", "20:15"],
+            "home_team": ["DAL", "NYG", "DAL", "KC"],
+            "away_team": ["WAS", "PHI", "GB", "BUF"],
+            "home_score": [20.0, 17.0, 24.0, 27.0],
+        })
+
+    def test_the_wild_card_round_closes_after_monday_night(self):
+        from scripts import compute_projections as cp
+
+        def done(when):
+            return cp._completed_weeks(2026, when=when, schedule=self._schedule())
+        assert done("2027-01-12T12:00:00Z") == 18
+        assert done("2027-01-17T12:00:00Z") == 18
+        assert done("2027-01-19T06:00:00Z") == 19
+
+    def test_a_playoff_kickoff_locks_its_teams(self):
+        from scripts import compute_projections as cp
+
+        assert cp._kicked_off_teams(2026, 19, now="2027-01-17T00:00:00Z",
+                                    schedule=self._schedule()) == {"DAL", "GB"}
+
+    def test_missing_playoff_stats_stop_the_run(self, monkeypatch):
+        import pandas as pd
+
+        from scripts import compute_projections as cp
+
+        monkeypatch.setattr(cp, "_completed_weeks", lambda season, when=None: 19)
+        df = pd.DataFrame({"season": [2026] * 3, "week": [19] * 3,
+                           "team": ["DAL", "GB", "KC"]})
+        assert cp._teams_missing_stats(df, 2026, schedule=self._schedule()) == (19, ["BUF"])
+
+    def test_only_that_week_is_relabelled(self, monkeypatch):
+        from scripts import compute_projections as cp
+
+        monkeypatch.setattr(cp, "_final_week", lambda season: 18)
+        monkeypatch.setattr(cp, "_load_schedule", lambda season: self._schedule())
+        assert cp._playoff_schedule(2026, 18) == (None, None)
+        sched, teams = cp._playoff_schedule(2026, 19)
+        assert teams == {"DAL", "GB", "KC", "BUF"}
+        assert set(sched[sched.week == 19].game_type) == {"REG"}
+
+    def test_eliminated_teams_are_not_projected(self, db_session, monkeypatch):
+        """No bye drops them when the environment table is missing."""
+        import sys
+        import types
+
+        import pandas as pd
+
+        from database.models import AnalyticsJobStatus
+        from scripts import compute_projections as cp
+
+        base = pd.DataFrame([
+            {"player_id": "00-0000091", "player_name": "In It", "position": "RB",
+             "team": "DAL", "fanduel_fantasy_points": 14.0},
+            {"player_id": "00-0000092", "player_name": "Went Home", "position": "RB",
+             "team": "NYJ", "fanduel_fantasy_points": 12.0}])
+        seen = {}
+
+        class Service:
+            last_provenance = {}
+
+            def __init__(self, **kwargs):
+                pass
+
+            def project(self, season, week, **kwargs):
+                seen.update(kwargs)
+                return base.copy()
+
+        pkg = types.ModuleType("nfl_projections")
+        pkg.ProjectionService, pkg.__version__, pkg.__path__ = Service, "t", []
+        data = types.ModuleType("nfl_projections.dataset")
+        data.build_dataset = lambda output_path=None: pd.DataFrame(
+            {"season": [2026] * 4, "week": [18] * 4, "team": ["DAL", "WAS", "NYG", "PHI"]})
+        pkg.dataset = data
+        monkeypatch.setitem(sys.modules, "nfl_projections", pkg)
+        monkeypatch.setitem(sys.modules, "nfl_projections.dataset", data)
+        monkeypatch.setattr(cp, "_final_week", lambda season: 18)
+        monkeypatch.setattr(cp, "_completed_weeks", lambda season, when=None: 18)
+        monkeypatch.setattr(cp, "_teams_missing_stats", lambda df, season: (18, []))
+        monkeypatch.setattr(cp, "_kicked_off_teams", lambda season, week: set())
+        monkeypatch.setattr(cp, "_load_schedule", lambda season: self._schedule())
+        monkeypatch.setattr(cp, "_game_environments", lambda season: None)
+        monkeypatch.setattr(cp, "_apply_simulator", lambda frame, history, week: None)
+
+        job = AnalyticsJobStatus(job_type="projections", status="pending")
+        db_session.add(job)
+        db_session.commit()
+        cp.run(db_session, 2026, 19, epochs=1, job=job)
+
+        rows = db_session.query(PlayerProjection).filter(
+            PlayerProjection.season == 2026, PlayerProjection.week == 19).all()
+        assert [r.player_name for r in rows] == ["In It"]
+        assert set(seen["schedule"].query("week == 19").game_type) == {"REG"}

@@ -54,6 +54,11 @@ def _current_nfl_season() -> int:
     return now.year if now.month >= 9 else now.year - 1
 
 
+# Weeks 1-18, then the playoffs as 19-22, which is how nflverse numbers them in
+# every feed the job reads.
+GAME_TYPES = ("REG", "WC", "DIV", "CON", "SB")
+
+
 def _current_week(season: int) -> int:
     """Best-guess upcoming week: the earliest week with a game today or later,
     else the last scheduled week. Falls back to 1 on any error."""
@@ -63,7 +68,7 @@ def _current_week(season: int) -> int:
 
         sched = nfl.load_schedules(seasons=[season])
         sched = sched.to_pandas() if hasattr(sched, "to_pandas") else sched
-        sched = sched[sched["game_type"] == "REG"].copy()
+        sched = sched[sched["game_type"].isin(GAME_TYPES)].copy()
         sched["gameday"] = pd.to_datetime(sched["gameday"], errors="coerce")
         today = pd.Timestamp.now().normalize()
         upcoming = sched[sched["gameday"] >= today]
@@ -425,9 +430,14 @@ def run(db, season: int, week: int, epochs: int, job, end_week: int = None,
         logger.info("Using ESPN rosters (%d players) + rookie prior for season %d",
                     len(rosters), season)
         proj_kwargs.update(rosters=rosters, depth_charts=depth, use_injuries=False)
+    playoff_schedule, playing = _playoff_schedule(season, week)
+    if playing is not None:
+        proj_kwargs["schedule"] = playoff_schedule
 
     logger.info("Projecting season %d week %d...", season, week)
     base = _one_row_per_player(svc.project(season, week, as_frame=True, **proj_kwargs))
+    if base is not None and playing is not None and not base.empty:
+        base = base[base["team"].isin(playing)].copy()
     if base is None or base.empty:
         _update_job(db, job, status="completed", total_entries=0, processed_entries=0)
         logger.warning("No projections produced for %d week %d", season, week)
@@ -702,7 +712,7 @@ GAME_LENGTH = 4   # hours from kickoff to a final score, generously
 
 
 def _kickoff_times(schedule, season: int):
-    """Kickoff instants (UTC) for a season's regular-season games.
+    """Kickoff instants (UTC) for a season's games, playoffs included.
 
     nflverse dates a game in `gameday` and times it in `gametime`, US Eastern. A
     missing time counts as midnight — treating a game as earlier than it is,
@@ -710,12 +720,30 @@ def _kickoff_times(schedule, season: int):
     """
     import pandas as pd
 
-    games = schedule[(schedule["season"] == season) & (schedule["game_type"] == "REG")].copy()
+    games = schedule[(schedule["season"] == season) & schedule["game_type"].isin(GAME_TYPES)].copy()
     kick = pd.to_datetime(games["gameday"].astype(str) + " "
                           + games["gametime"].fillna("00:00").astype(str), errors="coerce")
     games["kick"] = (kick.dt.tz_localize("America/New_York", ambiguous="NaT", nonexistent="NaT")
                      .dt.tz_convert("UTC"))
     return games
+
+
+def _playoff_schedule(season: int, week: int):
+    """``(schedule, teams)`` for a playoff week, ``(None, None)`` for any other.
+
+    nfl_projections reads regular-season rows only, so that week's games are
+    relabelled: without it the ESPN injury overlay finds no such week and drops
+    out. ``teams`` is who still plays; everyone else keeps a roster row, and with
+    no bye to drop them would be projected for a game that does not exist.
+    """
+    if week <= _final_week(season):
+        return None, None
+    schedule = _load_schedule(season)
+    now = (schedule["season"] == season) & (schedule["week"] == week)
+    schedule = schedule.copy()
+    schedule.loc[now, "game_type"] = "REG"
+    games = schedule[now]
+    return schedule, set(games["home_team"].dropna()) | set(games["away_team"].dropna())
 
 
 def _load_schedule(season: int):
@@ -726,7 +754,7 @@ def _load_schedule(season: int):
 
 
 def _completed_weeks(season: int, when=None, schedule=None) -> int:
-    """Completed regular-season weeks of `season` as of `when` (default now).
+    """Completed weeks of `season` as of `when` (default now); 19-22 are playoffs.
 
     This is the `as_of_week` stamp: the amount of current-season football the
     projection was allowed to learn from. A week is complete once its LAST game
@@ -800,7 +828,8 @@ def _teams_missing_stats(df, season: int, schedule=None):
             schedule = nfl.load_schedules(seasons=[season])
             schedule = schedule.to_pandas() if hasattr(schedule, "to_pandas") else schedule
         games = schedule[(schedule["season"] == season) & (schedule["week"] == week)
-                         & (schedule["game_type"] == "REG") & schedule["home_score"].notna()]
+                         & schedule["game_type"].isin(GAME_TYPES)
+                         & schedule["home_score"].notna()]
     except Exception as exc:
         logger.warning("Could not check week %d stats completeness (%s)", week, exc)
         return None, []

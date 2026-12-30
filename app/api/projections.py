@@ -755,7 +755,8 @@ def get_season_totals(
             func.sum(P.ceiling).label("ceiling_total"),
             *[v.label(k) for k, v in cols.items()],
          )
-         .filter(P.season == season)
+         # Weeks 19-22 are playoff games, which are not season totals.
+         .filter(P.season == season, P.week <= 18)
          .group_by(P.player_id, P.player_name, P.position, P.team))
     if as_of is not None:
         q = q.join(latest, and_(P.player_id == latest.c.pid,

@@ -130,6 +130,12 @@ class TestSeasonTotalsAvailability:
         assert row["games"] == pytest.approx(17.0)
         assert row["ppg"] == pytest.approx(10.0)
 
+    def test_playoff_weeks_are_not_season_totals(self, client, db_session):
+        self._weeks(db_session, n=19, exp_games=1.0)   # week 19 is the wild card
+        row = client.get("/projections/season/2025").json()["data"][0]
+        assert row["scheduled_weeks"] == 18
+        assert row["total_points"] == pytest.approx(180.0)
+
     def test_bye_week_does_not_inflate_expected_games(self, client, db_session):
         self._weeks(db_session, n=16, exp_games=1.0)   # a week is missing
         row = client.get("/projections/season/2025").json()["data"][0]
