@@ -55,5 +55,12 @@ NickKnows is a presentation layer over this API. When a page there needs a numbe
 ## Todos
 
 - [ ] Serve every number NickKnows still computes in pandas, so its NFL pages only read the API
+- [ ] NickKnows links: www.nickknows.net drops the path and lands on the home page; the roster, schedule and team schedule links all use it, and roster and schedule links are malformed too
+- [ ] NickKnows broken pages: play-by-play is a 500 (read /pbp/), player snap history errors on total_snaps, coach pages read the wrong keys and time out
+- [ ] NickKnows team pages: fantasy points against is averaged per player but labelled per game (GB WR 7.4, really 32.5); read /fpa/
+- [ ] Add a team record to the API (regular season, ties counted) and use it on the NickKnows team and coaches pages, which disagree on ties
+- [ ] NickKnows home leaders, team colours and snap totals: read /stats/leaders/ and /teams/, serve snap totals here, drop nfl_data_py
+- [ ] Delete NickKnows' unused plotting_functions.py and nfl_test.py (1,400 lines) once the pages above are moved
+- [ ] Coach breakdowns show zero plays for 2026: the backfill last ran 2026-07-28
 - [x] Delete the undeployed k8s/ manifests so helm/ is the only deploy path
 
