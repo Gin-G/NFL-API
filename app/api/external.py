@@ -72,7 +72,7 @@ def _external():
             detail="Uploads need the nfl-projections package in this image.")
 
 
-async def _read_upload(upload) -> str:
+def _read_upload(upload) -> str:
     """The CSV text of an upload, whether or not it arrived with a filename.
 
     A multipart part with no filename is, per the spec, an ordinary form
@@ -81,7 +81,7 @@ async def _read_upload(upload) -> str:
     perfectly good upload and is read as the CSV it is -- which also means the
     text can simply be posted as a form field.
     """
-    raw = upload if isinstance(upload, (str, bytes)) else await upload.read()
+    raw = upload if isinstance(upload, (str, bytes)) else upload.file.read()
     if isinstance(raw, str):
         raw = raw.encode()
     if not raw:
@@ -102,7 +102,7 @@ def _data_rows(text: str) -> int:
 
 
 @router.post("/upload")
-async def upload_snapshot(
+def upload_snapshot(
     file: Union[UploadFile, str] = File(
         ..., description="A CSV exported by hand from the source. The filename "
                          "is ignored, and a part with no filename is fine."),
@@ -136,7 +136,7 @@ async def upload_snapshot(
         raise HTTPException(status_code=400,
                             detail=f"Unknown source {source!r}; expected one of "
                                    f"{', '.join(SOURCES)}.")
-    text = await _read_upload(file)
+    text = _read_upload(file)
 
     # Detected from the file's contents, never its name: these arrive called
     # table.csv, table (1).csv and whatever the browser names the next one.

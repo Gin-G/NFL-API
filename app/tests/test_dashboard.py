@@ -99,16 +99,10 @@ class TestApiWithoutDashboard:
         assert client.get("/").json()["status"] == "running"
 
     def test_health_200(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False,
-        }):
-            assert client.get("/health").status_code == 200
+        assert client.get("/health").status_code == 200
 
     def test_health_status_healthy(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False,
-        }):
-            assert client.get("/health").json()["status"] == "healthy"
+        assert client.get("/health").json()["status"] == "healthy"
 
     def test_docs_200(self, client):
         assert client.get("/docs").status_code == 200
@@ -210,10 +204,7 @@ class TestApiAndDashboardCoexist:
         assert combined_client.get("/").json()["status"] == "running"
 
     def test_health_still_200(self, combined_client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False,
-        }):
-            assert combined_client.get("/health").status_code == 200
+        assert combined_client.get("/health").status_code == 200
 
     def test_teams_not_shadowed(self, combined_client, sample_teams_df):
         with patch("api.teams.nfl.load_teams", return_value=sample_teams_df):

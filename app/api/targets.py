@@ -103,7 +103,7 @@ def parse_picks(text: str) -> list[dict]:
 
 
 @router.post("/picks")
-async def upload_picks(
+def upload_picks(
     file: Union[UploadFile, str] = File(..., description="The picks CSV."),
     season: Optional[int] = Form(None),
     week: int = Form(...),
@@ -118,7 +118,7 @@ async def upload_picks(
     season = season or get_current_nfl_season()
     if source not in SOURCES:
         raise HTTPException(400, f"Unknown source {source!r}; expected {SOURCES}.")
-    raw = file if isinstance(file, (str, bytes)) else await file.read()
+    raw = file if isinstance(file, (str, bytes)) else file.file.read()
     if isinstance(raw, str):
         raw = raw.encode()
     if not raw:

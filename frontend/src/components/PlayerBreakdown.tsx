@@ -373,7 +373,7 @@ export default function PlayerBreakdown({
       <div className="text-center py-12 text-slate-500">
         <p className="text-sm">Play-by-play breakdown not yet available.</p>
         <p className="text-xs mt-1 text-slate-600">
-          Run the player analytics job to generate data.
+          It covers anyone with enough plays that season, and refreshes nightly.
         </p>
       </div>
     )

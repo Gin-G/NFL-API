@@ -1,6 +1,6 @@
 ---
 status: active
-progress: 75
+progress: 97
 ---
 
 # NFL-API
@@ -64,4 +64,7 @@ NickKnows is a presentation layer over this API. When a page there needs a numbe
 - [x] Delete NickKnows' unused plotting_functions.py and nfl_test.py (1,400 lines) once the pages above are moved
 - [x] Coach breakdowns show zero plays for 2026: the backfill last ran 2026-07-28
 - [x] Delete the undeployed k8s/ manifests so helm/ is the only deploy path
-
+- [x] One request could take the whole API down: /players/grades ran it out of memory, and slow requests blocked every other one
+- [x] Player breakdowns were empty all season and miscounted passing yards, touchdowns, scrambles and traded players
+- [ ] Recompute every season's player breakdowns on the server with the corrected counts (one job, a few minutes)
+- [ ] Read the first verdict on the matchup signals once a few weeks are scored (GET /trenches/signals)

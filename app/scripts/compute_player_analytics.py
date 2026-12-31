@@ -137,6 +137,33 @@ def _compute_season(db, season: int) -> dict:
     return blobs
 
 
+def refresh_season(db, season: int) -> int:
+    """Recompute one season and replace what is stored for it.
+
+    Replace, not merge: the team is part of the key, so a traded player would
+    otherwise keep a second, stale row under the club he left.
+    """
+    from database.models import PlayerSeasonAnalytics
+
+    if not _pbp_loaded(db, season):
+        logger.info("No plays stored for %d; player analytics left alone", season)
+        return 0
+    blobs = _compute_season(db, season)
+    if not blobs:
+        return 0
+    db.query(PlayerSeasonAnalytics).filter(
+        PlayerSeasonAnalytics.season == season).delete(synchronize_session=False)
+    db.add_all([PlayerSeasonAnalytics(
+        player_id=pid, season=season, team=blob["team"] or "",
+        player_name=blob["player_name"], position=blob["position"],
+        analytics_json=json.dumps(blob, default=str),
+        computed_at=datetime.utcnow(),
+    ) for pid, blob in blobs.items()])
+    db.commit()
+    logger.info("Player analytics for %d: %d players", season, len(blobs))
+    return len(blobs)
+
+
 def _update_job(db, job, **kwargs):
     """Update job status fields and commit."""
     for k, v in kwargs.items():
@@ -167,6 +194,17 @@ def run(db, seasons: list, force: bool, job) -> None:
             logger.info("  Skipping season %d — PBP not loaded", season)
             continue
 
+        if force:
+            try:
+                total_processed += refresh_season(db, season)
+            except Exception as exc:
+                logger.warning("  Season %d failed: %s", season, exc)
+                db.rollback()
+                total_failed += 1
+            _update_job(db, job, processed_entries=total_processed, failed_entries=total_failed,
+                        total_entries=total_processed + total_failed)
+            continue
+
         try:
             blobs = _compute_season(db, season)
         except Exception as exc:
@@ -183,11 +221,10 @@ def run(db, seasons: list, force: bool, job) -> None:
             pos = blob.get("position", "")
             name = blob.get("player_name", "")
 
-            if not force:
-                existing = db.get(PlayerSeasonAnalytics, (pid, season, team))
-                if existing is not None:
-                    season_skipped += 1
-                    continue
+            existing = db.get(PlayerSeasonAnalytics, (pid, season, team))
+            if existing is not None:
+                season_skipped += 1
+                continue
 
             try:
                 db.merge(PlayerSeasonAnalytics(

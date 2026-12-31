@@ -21,7 +21,7 @@ router = APIRouter()
 
 
 @router.get("/")
-async def get_schedules(
+def get_schedules(
     season: Optional[int] = Query(None, description="Season year (defaults to current NFL season)"),
     week: Optional[int] = Query(None, description="Specific week"),
     team: Optional[str] = Query(None, description="Team abbreviation"),
@@ -77,7 +77,7 @@ async def get_schedules(
 
 
 @router.get("/{season}/week/{week}")
-async def get_weekly_schedule(season: int, week: int, db: Session = Depends(get_db)):
+def get_weekly_schedule(season: int, week: int, db: Session = Depends(get_db)):
     """Get schedule for a specific week."""
     try:
         rows = []

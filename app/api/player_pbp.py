@@ -3,7 +3,7 @@
 Player play-by-play analytics — batch computation per season.
 
 Each function runs a small number of GROUP BY queries covering ALL players
-in a season (not one query per player). This keeps the compute job fast:
+in a season (not one query per player), whichever clubs they played for. This keeps the compute job fast:
 ~5 SQL queries per season instead of thousands.
 
 Position groups and what's computed:
@@ -43,19 +43,22 @@ def compute_qb_metrics(db: Session, season: int) -> dict:
     """Return {player_id: metrics} for all QBs with ≥30 dropbacks in a season."""
     sql = text("""
         SELECT
-            passer_player_id                                     AS player_id,
-            MIN(passer_player_name)                              AS player_name,
-            posteam                                              AS team,
-            COUNT(*)                                             AS dropbacks,
+            COALESCE(passer_player_id, rusher_player_id)         AS player_id,
+            MIN(COALESCE(passer_player_name, rusher_player_name)) AS player_name,
+            MIN(posteam)                                         AS team,
+            COUNT(*) FILTER (WHERE qb_dropback = 1)              AS dropbacks,
             SUM(CASE WHEN complete_pass = 1 THEN 1 ELSE 0 END)  AS completions,
-            AVG(CASE WHEN complete_pass = 1 THEN 1.0 ELSE 0.0 END) AS comp_pct,
-            AVG(epa)                                             AS epa_per_dropback,
-            SUM(yards_gained)                                    AS pass_yards,
-            SUM(CASE WHEN touchdown   = 1 THEN 1 ELSE 0 END)    AS pass_tds,
+            AVG(CASE WHEN complete_pass = 1 THEN 1.0 ELSE 0.0 END)
+                FILTER (WHERE sack = 0 AND qb_scramble = 0)      AS comp_pct,
+            AVG(epa) FILTER (WHERE qb_dropback = 1)              AS epa_per_dropback,
+            SUM(passing_yards)                                   AS pass_yards,
+            SUM(CASE WHEN pass_touchdown = 1 THEN 1 ELSE 0 END) AS pass_tds,
             SUM(CASE WHEN interception= 1 THEN 1 ELSE 0 END)    AS interceptions,
             SUM(CASE WHEN sack        = 1 THEN 1 ELSE 0 END)    AS sacks_taken,
-            AVG(CASE WHEN sack        = 1 THEN 1.0 ELSE 0.0 END) AS sack_rate,
-            AVG(CASE WHEN qb_scramble = 1 THEN 1.0 ELSE 0.0 END) AS scramble_rate,
+            AVG(CASE WHEN sack        = 1 THEN 1.0 ELSE 0.0 END)
+                FILTER (WHERE qb_dropback = 1)                   AS sack_rate,
+            AVG(CASE WHEN qb_scramble = 1 THEN 1.0 ELSE 0.0 END)
+                FILTER (WHERE qb_dropback = 1)                   AS scramble_rate,
             AVG(air_yards)
                 FILTER (WHERE air_yards IS NOT NULL)             AS avg_air_yards,
             AVG(CASE WHEN air_yards > 15 THEN 1.0 ELSE 0.0 END)
@@ -67,7 +70,7 @@ def compute_qb_metrics(db: Session, season: int) -> dict:
             AVG(CASE WHEN third_down_converted = 1 THEN 1.0 ELSE 0.0 END)
                 FILTER (WHERE third_down_converted=1 OR third_down_failed=1) AS third_conv_rate,
             AVG(epa) FILTER (WHERE yardline_100 <= 20)           AS rz_epa,
-            COUNT(*) FILTER (WHERE yardline_100 <= 20)           AS rz_dropbacks,
+            COUNT(*) FILTER (WHERE yardline_100 <= 20 AND qb_dropback = 1) AS rz_dropbacks,
             COUNT(*) FILTER (WHERE pass_location = 'left')       AS dir_left,
             COUNT(*) FILTER (WHERE pass_location = 'middle')     AS dir_middle,
             COUNT(*) FILTER (WHERE pass_location = 'right')      AS dir_right,
@@ -76,10 +79,13 @@ def compute_qb_metrics(db: Session, season: int) -> dict:
             AVG(epa) FILTER (WHERE pass_location = 'right')      AS epa_right
         FROM play_by_play
         WHERE season = :season
-          AND passer_player_id IS NOT NULL
-          AND play_type IN ('pass', 'qb_scramble')
-        GROUP BY passer_player_id, posteam
-        HAVING COUNT(*) >= 30
+          -- A scramble is a run to nflverse, with the quarterback as its
+          -- rusher and no passer. A spike is an attempt but no dropback.
+          AND ((play_type IN ('pass', 'qb_spike') AND passer_player_id IS NOT NULL)
+               OR (qb_scramble = 1 AND play_type = 'run' AND rusher_player_id IS NOT NULL))
+          AND COALESCE(two_point_attempt, 0) = 0
+        GROUP BY COALESCE(passer_player_id, rusher_player_id)
+        HAVING COUNT(*) FILTER (WHERE qb_dropback = 1) >= 30
     """)
     try:
         rows = db.execute(sql, {"season": season}).mappings().all()
@@ -124,12 +130,12 @@ def compute_qb_metrics(db: Session, season: int) -> dict:
     # Optional: play-action rate (column may not exist in older seasons)
     try:
         pa_sql = text("""
-            SELECT passer_player_id AS player_id, posteam AS team,
+            SELECT passer_player_id AS player_id,
                 AVG(CASE WHEN play_action = 1 THEN 1.0 ELSE 0.0 END) AS play_action_rate
             FROM play_by_play
             WHERE season = :season AND passer_player_id IS NOT NULL
-              AND play_type IN ('pass', 'qb_scramble')
-            GROUP BY passer_player_id, posteam
+              AND play_type = 'pass'
+            GROUP BY passer_player_id
         """)
         pa_rows = db.execute(pa_sql, {"season": season}).mappings().all()
         for r in pa_rows:
@@ -149,13 +155,13 @@ def compute_rush_metrics(db: Session, season: int) -> dict:
         SELECT
             rusher_player_id                                       AS player_id,
             MIN(rusher_player_name)                                AS player_name,
-            posteam                                                AS team,
+            MIN(posteam)                                           AS team,
             COUNT(*)                                               AS carries,
-            SUM(yards_gained)                                      AS rush_yards,
+            SUM(rushing_yards)                                     AS rush_yards,
             AVG(yards_gained)                                      AS yards_per_carry,
-            AVG(epa)                                               AS epa_per_carry,
-            AVG(CASE WHEN success = 1 THEN 1.0 ELSE 0.0 END)      AS success_rate,
-            SUM(CASE WHEN touchdown = 1 THEN 1 ELSE 0 END)        AS rush_tds,
+            AVG(epa) FILTER (WHERE play_type = 'run') AS epa_per_carry,
+            AVG(CASE WHEN success = 1 THEN 1.0 ELSE 0.0 END) FILTER (WHERE play_type = 'run') AS success_rate,
+            SUM(CASE WHEN rush_touchdown = 1 THEN 1 ELSE 0 END)   AS rush_tds,
             COUNT(*) FILTER (WHERE yardline_100 <= 10)            AS rz_carries,
             AVG(epa) FILTER (WHERE yardline_100 <= 10)            AS rz_epa,
             COUNT(*) FILTER (WHERE run_location = 'middle')       AS runs_middle,
@@ -164,15 +170,17 @@ def compute_rush_metrics(db: Session, season: int) -> dict:
             AVG(epa) FILTER (WHERE run_location = 'middle')       AS epa_middle,
             AVG(epa) FILTER (WHERE run_location = 'left')         AS epa_left,
             AVG(epa) FILTER (WHERE run_location = 'right')        AS epa_right,
-            COUNT(*) FILTER (WHERE run_gap IN ('guard','tackle') OR run_location = 'middle') AS inside_runs,
-            COUNT(*) FILTER (WHERE run_gap = 'end' OR run_location IN ('left','right')) AS outside_runs,
-            AVG(CASE WHEN yards_gained >= 10 THEN 1.0 ELSE 0.0 END) AS explosive_rate,
-            AVG(CASE WHEN yards_gained < 0  THEN 1.0 ELSE 0.0 END)  AS negative_rate
+            COUNT(*) FILTER (WHERE run_gap = 'guard' OR run_location = 'middle') AS inside_runs,
+            COUNT(*) FILTER (WHERE run_gap IN ('tackle', 'end'))  AS outside_runs,
+            AVG(CASE WHEN yards_gained >= 10 THEN 1.0 ELSE 0.0 END) FILTER (WHERE play_type = 'run') AS explosive_rate,
+            AVG(CASE WHEN yards_gained < 0  THEN 1.0 ELSE 0.0 END) FILTER (WHERE play_type = 'run') AS negative_rate
         FROM play_by_play
         WHERE season = :season
           AND rusher_player_id IS NOT NULL
-          AND play_type = 'run'
-        GROUP BY rusher_player_id, posteam
+          -- A kneel counts as a carry, and says nothing about how he runs.
+          AND play_type IN ('run', 'qb_kneel')
+          AND COALESCE(two_point_attempt, 0) = 0
+        GROUP BY rusher_player_id
         HAVING COUNT(*) >= 10
     """)
     try:
@@ -221,26 +229,26 @@ def compute_receiver_metrics(db: Session, season: int) -> dict:
         SELECT
             receiver_player_id                                       AS player_id,
             MIN(receiver_player_name)                                AS player_name,
-            posteam                                                  AS team,
+            MIN(posteam)                                             AS team,
             COUNT(*)                                                 AS targets,
             SUM(CASE WHEN complete_pass = 1 THEN 1 ELSE 0 END)      AS receptions,
             AVG(CASE WHEN complete_pass = 1 THEN 1.0 ELSE 0.0 END)  AS catch_rate,
-            SUM(yards_gained)                                        AS rec_yards,
-            AVG(yards_gained)                                        AS yards_per_target,
-            AVG(yards_gained)
+            SUM(receiving_yards)                                     AS rec_yards,
+            SUM(receiving_yards) * 1.0 / COUNT(*)                    AS yards_per_target,
+            AVG(receiving_yards)
                 FILTER (WHERE complete_pass = 1)                     AS yards_per_reception,
             AVG(epa)                                                 AS epa_per_target,
             AVG(air_yards)
                 FILTER (WHERE air_yards IS NOT NULL)                 AS avg_air_yards,
             AVG(yards_after_catch)
                 FILTER (WHERE yards_after_catch IS NOT NULL AND complete_pass = 1) AS avg_yac,
-            SUM(CASE WHEN touchdown = 1 THEN 1 ELSE 0 END)          AS rec_tds,
+            SUM(CASE WHEN pass_touchdown = 1 THEN 1 ELSE 0 END)     AS rec_tds,
             AVG(CASE WHEN air_yards > 15 THEN 1.0 ELSE 0.0 END)
                 FILTER (WHERE air_yards IS NOT NULL)                 AS deep_target_rate,
             AVG(CASE WHEN air_yards <= 5  THEN 1.0 ELSE 0.0 END)
                 FILTER (WHERE air_yards IS NOT NULL)                 AS short_target_rate,
             COUNT(*) FILTER (WHERE yardline_100 <= 20)              AS rz_targets,
-            SUM(CASE WHEN touchdown=1 AND yardline_100<=20 THEN 1 ELSE 0 END) AS rz_tds,
+            SUM(CASE WHEN pass_touchdown=1 AND yardline_100<=20 THEN 1 ELSE 0 END) AS rz_tds,
             COUNT(*) FILTER (WHERE pass_location = 'left')          AS dir_left,
             COUNT(*) FILTER (WHERE pass_location = 'middle')        AS dir_middle,
             COUNT(*) FILTER (WHERE pass_location = 'right')         AS dir_right,
@@ -251,7 +259,8 @@ def compute_receiver_metrics(db: Session, season: int) -> dict:
         WHERE season = :season
           AND receiver_player_id IS NOT NULL
           AND play_type = 'pass'
-        GROUP BY receiver_player_id, posteam
+          AND COALESCE(two_point_attempt, 0) = 0
+        GROUP BY receiver_player_id
         HAVING COUNT(*) >= 5
     """)
     try:

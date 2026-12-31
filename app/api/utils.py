@@ -4,12 +4,16 @@ API Utilities
 Shared functions and utilities for the NFL API
 """
 
+import json
 import os
 import pandas as pd
 import numpy as np
 import logging
 from datetime import datetime
 from typing import Optional
+
+from fastapi import Response
+from fastapi.encoders import jsonable_encoder
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +276,26 @@ _PBP_OPP_COLUMNS = [
 _PBP_OPP_OPTIONAL = ["passer_player_id", "sack"]
 
 
+def large_json(payload) -> Response:
+    """The answer already written out as JSON, for endpoints that return thousands of rows.
+
+    FastAPI turns a returned dict into JSON on the event loop, where a season of
+    player stats takes seconds and nothing else is answered. Called inside the
+    endpoint, the same work happens on its worker thread.
+    """
+    return Response(json.dumps(jsonable_encoder(payload), separators=(",", ":")),
+                    media_type="application/json")
+
+
+def season_stored(db, model, season: int) -> bool:
+    """Whether the database holds this season at all.
+
+    An empty answer then means nobody matched, and downloading the season from
+    nflverse again would only find nobody a second time.
+    """
+    return db.query(model.season).filter(model.season == season).first() is not None
+
+
 def load_pbp_df(db, season: int, week: Optional[int] = None) -> pd.DataFrame:
     """Regular-season play-by-play columns needed for opportunity metrics.
 
@@ -299,11 +323,19 @@ def load_pbp_df(db, season: int, week: Optional[int] = None) -> pd.DataFrame:
                 continue
             if rows:
                 return pd.DataFrame([dict(r) for r in rows])
+            if db.execute(text("SELECT 1 FROM play_by_play WHERE season = :season LIMIT 1"),
+                          {"season": season}).first():
+                # The season is here and the week isn't played yet. The download
+                # below is the whole season, and enough memory to end the pod.
+                return pd.DataFrame(columns=list(columns))
             break
     except Exception as e:
         logger.warning("DB PBP unavailable, falling back to nflreadpy: %s", e)
     import nflreadpy as nfl
-    df = _to_pandas(nfl.load_pbp(seasons=[season]))
+    df = nfl.load_pbp(seasons=[season])
+    wanted = [*_PBP_OPP_COLUMNS, *_PBP_OPP_OPTIONAL, "season_type"]
+    # Before pandas: 372 columns of it is most of a gigabyte.
+    df = _to_pandas(df[[c for c in wanted if c in df.columns]])
     if "season_type" in df.columns:
         df = df[df["season_type"] == "REG"]
     if week is not None:
@@ -311,38 +343,6 @@ def load_pbp_df(db, season: int, week: Optional[int] = None) -> pd.DataFrame:
     keep = [c for c in _PBP_OPP_COLUMNS + _PBP_OPP_OPTIONAL if c in df.columns]
     return df[keep].copy()
 
-
-def check_grading_systems():
-    """Check availability of grading systems"""
-    systems = {
-        "player_grading": False,
-        "coaching_analytics": False
-    }
-    
-    try:
-        from functions.players.grading import EnhancedNFLPlayerGrader
-        systems["player_grading"] = True
-        logger.info("✅ Player grading system available")
-    except Exception as e:
-        logger.warning(f"⚠️ Player grading system not available: {e}")
-    
-    try:
-        from functions.coaching.grading import RosterAwareCoachingAnalytics
-        systems["coaching_analytics"] = True
-        logger.info("✅ Coaching analytics system available")
-    except Exception as e:
-        logger.warning(f"⚠️ Coaching analytics system not available: {e}")
-    
-    return systems
-
-def get_player_grader(years):
-    """Get player grader instance"""
-    try:
-        from functions.players.grading import EnhancedNFLPlayerGrader
-        return EnhancedNFLPlayerGrader(years=years)
-    except Exception as e:
-        logger.error(f"Failed to initialize player grader: {e}")
-        raise
 
 def get_sportradar_coaches_client():
     """Return a SportradarCoachesClient if SPORTRADAR_API_KEY is set, else None."""
@@ -356,16 +356,3 @@ def get_sportradar_coaches_client():
     except Exception as e:
         logger.error(f"Failed to initialise SportradarCoachesClient: {e}")
         return None
-
-
-def get_coaching_analytics(years):
-    """Get coaching analytics instance"""
-    try:
-        from functions.coaching.grading import RosterAwareCoachingAnalytics
-        analytics = RosterAwareCoachingAnalytics(years=years)
-        analytics.load_data()
-        analytics.extract_coaching_info()
-        return analytics
-    except Exception as e:
-        logger.error(f"Failed to initialize coaching analytics: {e}")
-        raise

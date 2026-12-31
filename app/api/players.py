@@ -16,8 +16,8 @@ import logging
 import json as _json
 from .utils import (
     clean_data_for_json,
-    get_player_grader,
-    check_grading_systems,
+    large_json,
+    season_stored,
     get_current_nfl_season,
     _to_pandas,
     _orm_to_dict,
@@ -53,7 +53,7 @@ def _normalize_stats_df(df: pd.DataFrame) -> pd.DataFrame:
 
 
 @router.get("/rosters")
-async def get_rosters(
+def get_rosters(
     season: Optional[int] = Query(None, description="Season year (defaults to current NFL season)"),
     week: Optional[int] = Query(None, description="Specific week"),
     team: Optional[str] = Query(None, description="Team abbreviation"),
@@ -64,7 +64,7 @@ async def get_rosters(
     if season is None:
         season = get_current_nfl_season()
     try:
-        rows = []
+        rows, stored = [], False
         try:
             q = db.query(PlayerRoster).filter(PlayerRoster.season == season)
             if week is not None:
@@ -74,10 +74,11 @@ async def get_rosters(
             if position is not None:
                 q = q.filter(PlayerRoster.position == position.upper())
             rows = q.all()
+            stored = bool(rows) or season_stored(db, PlayerRoster, season)
         except Exception as db_err:
             logger.warning("DB unavailable, falling back to nflreadpy: %s", db_err)
 
-        if rows:
+        if stored:
             if week is None:
                 # Deduplicate: keep only the latest week entry per player
                 seen: dict = {}
@@ -88,12 +89,12 @@ async def get_rosters(
                 rows = list(seen.values())
 
             data = [_orm_to_dict(r) for r in rows]
-            return {
+            return large_json({
                 "status": "success",
                 "season": season,
                 "total_players": len(data),
                 "data": data,
-            }
+            })
 
         # Fallback: nflreadpy
         rosters = _normalize_roster_df(_to_pandas(load_rosters_weekly(season)))
@@ -121,7 +122,7 @@ async def get_rosters(
 
 
 @router.get("/stats")
-async def get_player_stats(
+def get_player_stats(
     season: Optional[int] = Query(None, description="Season year (defaults to current NFL season)"),
     player_id: Optional[str] = Query(None, description="Specific player ID"),
     position: Optional[str] = Query(None, description="Player position"),
@@ -133,7 +134,7 @@ async def get_player_stats(
     if season is None:
         season = get_current_nfl_season()
     try:
-        rows = []
+        rows, stored = [], False
         try:
             q = db.query(PlayerStat).filter(PlayerStat.season == season)
             if player_id is not None:
@@ -145,17 +146,18 @@ async def get_player_stats(
             if week is not None:
                 q = q.filter(PlayerStat.week == week)
             rows = q.all()
+            stored = bool(rows) or season_stored(db, PlayerStat, season)
         except Exception as db_err:
             logger.warning("DB unavailable, falling back to nflreadpy: %s", db_err)
 
-        if rows:
+        if stored:
             data = [_orm_to_dict(r) for r in rows]
-            return {
+            return large_json({
                 "status": "success",
                 "season": season,
                 "total_records": len(data),
                 "data": data,
-            }
+            })
 
         # Fallback: nflreadpy
         stats = _normalize_stats_df(_to_pandas(nfl.load_player_stats(seasons=[season])))
@@ -192,121 +194,8 @@ async def get_player_stats(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/grades")
-async def get_player_grades(
-    years: Optional[List[int]] = Query(None, description="Years to analyze (defaults to current NFL season)"),
-    min_games: int = Query(3, description="Minimum games played"),
-    limit: int = Query(20, description="Maximum results to return"),
-):
-    """Get player performance grades."""
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["player_grading"]:
-        raise HTTPException(status_code=503, detail="Player grading system not available")
-
-    try:
-        grader = get_player_grader(years)
-        all_grades = grader.calculate_all_grades(min_games=min_games)
-
-        if isinstance(all_grades, dict):
-            if not all_grades or all(
-                df.empty for df in all_grades.values() if hasattr(df, "empty")
-            ):
-                return {"status": "success", "message": "No grades calculated", "data": []}
-
-            grade_dfs = []
-            for category, df in all_grades.items():
-                if hasattr(df, "empty") and not df.empty:
-                    df_copy = df.copy()
-                    df_copy["grade_category"] = category
-                    grade_dfs.append(df_copy)
-
-            if not grade_dfs:
-                return {"status": "success", "message": "No grades calculated", "data": []}
-
-            combined_grades = pd.concat(grade_dfs, ignore_index=True)
-            if "numeric_grade" in combined_grades.columns:
-                top_players = combined_grades.nlargest(limit, "numeric_grade")
-            else:
-                top_players = combined_grades.head(limit)
-
-        elif hasattr(all_grades, "empty"):
-            if all_grades.empty:
-                return {"status": "success", "message": "No grades calculated", "data": []}
-            outliers = grader.identify_performance_outliers(all_grades)
-            top_players = grader.get_top_performers(outliers, n=limit)
-        else:
-            return {"status": "error", "message": "Unexpected data format from grading system"}
-
-        return {
-            "status": "success",
-            "total_players": len(top_players),
-            "data": clean_data_for_json(top_players),
-        }
-    except Exception as e:
-        logger.error("Error calculating player grades: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/grades/{player_name}")
-async def get_player_grade_details(
-    player_name: str,
-    years: Optional[List[int]] = Query(None, description="Years to analyze (defaults to current NFL season)"),
-    min_games: int = Query(1, description="Minimum games played"),
-):
-    """Get detailed grade information for a specific player."""
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["player_grading"]:
-        raise HTTPException(status_code=503, detail="Player grading system not available")
-
-    try:
-        grader = get_player_grader(years)
-        all_grades = grader.calculate_all_grades(min_games=min_games)
-
-        if isinstance(all_grades, dict):
-            grade_dfs = []
-            for category, df in all_grades.items():
-                if hasattr(df, "empty") and not df.empty:
-                    df_copy = df.copy()
-                    df_copy["grade_category"] = category
-                    grade_dfs.append(df_copy)
-
-            if not grade_dfs:
-                raise HTTPException(status_code=404, detail=f"No grades found for player '{player_name}'")
-
-            combined_grades = pd.concat(grade_dfs, ignore_index=True)
-
-            if "player_name" in combined_grades.columns:
-                player_data = combined_grades[
-                    combined_grades["player_name"].str.contains(player_name, case=False)
-                ]
-            else:
-                raise HTTPException(status_code=404, detail="Player name column not found")
-        else:
-            outliers = grader.identify_performance_outliers(all_grades)
-            player_data = outliers[outliers["player_name"].str.contains(player_name, case=False)]
-
-        if player_data.empty:
-            raise HTTPException(status_code=404, detail=f"Player '{player_name}' not found")
-
-        return {
-            "status": "success",
-            "player_name": player_name,
-            "total_records": len(player_data),
-            "data": clean_data_for_json(player_data),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error getting player grade details: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @router.get("/analytics/status")
-async def get_player_analytics_status(db: Session = Depends(get_db)):
+def get_player_analytics_status(db: Session = Depends(get_db)):
     """Get current status of the player analytics pre-computation job."""
     job = (
         db.query(AnalyticsJobStatus)
@@ -339,7 +228,7 @@ async def get_player_analytics_status(db: Session = Depends(get_db)):
 
 
 @router.get("/{player_id}/breakdown")
-async def get_player_breakdown(
+def get_player_breakdown(
     player_id: str,
     season: Optional[int] = Query(None, description="Season year (defaults to current NFL season)"),
     db: Session = Depends(get_db),
@@ -409,14 +298,14 @@ async def get_player_breakdown(
         "season": season,
         "message": (
             "No analytics cached for this player. "
-            "Run the nfl-api-player-analytics cronjob by hand first."
+            "They cover anyone with enough plays that season, and refresh nightly."
         ),
         "data": [],
     }
 
 
 @router.get("/{player_id}")
-async def get_player_details(
+def get_player_details(
     player_id: str,
     season: Optional[int] = Query(None, description="Season year (defaults to current NFL season)"),
     db: Session = Depends(get_db),
@@ -426,7 +315,7 @@ async def get_player_details(
         season = get_current_nfl_season()
     try:
         # Try DB first
-        stat_rows, roster_rows = [], []
+        stat_rows, roster_rows, stored = [], [], False
         try:
             stat_rows = db.query(PlayerStat).filter(
                 PlayerStat.player_id == player_id,
@@ -436,6 +325,7 @@ async def get_player_details(
                 PlayerRoster.player_id == player_id,
                 PlayerRoster.season == season,
             ).all()
+            stored = season_stored(db, PlayerRoster, season)
         except Exception as db_err:
             logger.warning("DB unavailable, falling back to nflreadpy: %s", db_err)
 
@@ -459,6 +349,9 @@ async def get_player_details(
                 "season_stats": [_orm_to_dict(r) for r in stat_rows],
                 "games_played": len(stat_rows),
             }
+
+        if stored:
+            raise HTTPException(status_code=404, detail=f"Player {player_id} not found")
 
         # Fallback: nflreadpy
         stats = _normalize_stats_df(_to_pandas(nfl.load_player_stats(seasons=[season])))

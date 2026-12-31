@@ -4,11 +4,8 @@ Tests for /players endpoints.
 """
 
 import pandas as pd
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
-
-GRADING_UNAVAILABLE = {"player_grading": False, "coaching_analytics": False}
-GRADING_AVAILABLE = {"player_grading": True, "coaching_analytics": False}
 
 
 class TestGetRosters:
@@ -211,114 +208,3 @@ class TestGetPlayerDetails:
         with patch("api.players.nfl.load_player_stats", side_effect=Exception("error")):
             response = client.get("/players/00-0033873")
         assert response.status_code == 500
-
-
-class TestGetPlayerGrades:
-    def test_returns_503_when_grading_unavailable(self, client):
-        with patch("api.players.check_grading_systems", return_value=GRADING_UNAVAILABLE):
-            response = client.get("/players/grades")
-        assert response.status_code == 503
-
-    def test_returns_200_when_grading_available(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = sample_grades_df
-        mock_grader.identify_performance_outliers.return_value = sample_grades_df
-        mock_grader.get_top_performers.return_value = sample_grades_df
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades")
-        assert response.status_code == 200
-
-    def test_status_success(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = sample_grades_df
-        mock_grader.identify_performance_outliers.return_value = sample_grades_df
-        mock_grader.get_top_performers.return_value = sample_grades_df
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            body = client.get("/players/grades").json()
-        assert body["status"] == "success"
-
-    def test_data_is_list(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = sample_grades_df
-        mock_grader.identify_performance_outliers.return_value = sample_grades_df
-        mock_grader.get_top_performers.return_value = sample_grades_df
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            body = client.get("/players/grades").json()
-        assert isinstance(body["data"], list)
-
-    def test_dict_return_from_grader(self, client, sample_grades_df):
-        """Grader may return a dict of DataFrames; endpoint must handle it."""
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = {"QB": sample_grades_df}
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades")
-        assert response.status_code == 200
-
-    def test_empty_dict_from_grader(self, client):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = {}
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            body = client.get("/players/grades").json()
-        assert body["status"] == "success"
-        assert body["data"] == []
-
-    def test_returns_500_on_grader_error(self, client):
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", side_effect=Exception("grader error")):
-            response = client.get("/players/grades")
-        assert response.status_code == 500
-
-
-class TestGetPlayerGradeDetails:
-    def test_returns_503_when_grading_unavailable(self, client):
-        with patch("api.players.check_grading_systems", return_value=GRADING_UNAVAILABLE):
-            response = client.get("/players/grades/Patrick Mahomes")
-        assert response.status_code == 503
-
-    def test_returns_200_when_player_found(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = sample_grades_df
-        mock_grader.identify_performance_outliers.return_value = sample_grades_df
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades/Mahomes")
-        assert response.status_code == 200
-
-    def test_returns_404_when_player_not_found(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = sample_grades_df
-        mock_grader.identify_performance_outliers.return_value = sample_grades_df
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades/UnknownPlayerXYZ")
-        assert response.status_code == 404
-
-    def test_dict_grades_player_found(self, client, sample_grades_df):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = {"QB": sample_grades_df}
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades/Mahomes")
-        assert response.status_code == 200
-
-    def test_dict_grades_empty_returns_404(self, client):
-        mock_grader = MagicMock()
-        mock_grader.calculate_all_grades.return_value = {"QB": pd.DataFrame()}
-
-        with patch("api.players.check_grading_systems", return_value=GRADING_AVAILABLE), \
-             patch("api.players.get_player_grader", return_value=mock_grader):
-            response = client.get("/players/grades/Mahomes")
-        assert response.status_code == 404

@@ -114,6 +114,14 @@ def main() -> None:
         # prior partial run left, instead of stopping at the first loaded season.
         logger.info("Loading seasons %d–%d (%d total)", seasons[0], seasons[-1], len(seasons))
         load_all_data(db, seasons, force=args.force)
+        # This season's player breakdowns are read from a table, so they are as
+        # old as the last time somebody filled it. Fill it with every load.
+        try:
+            from scripts.compute_player_analytics import refresh_season
+            refresh_season(db, end)
+        except Exception:
+            db.rollback()
+            logger.exception("Player analytics for %d not refreshed", end)
     finally:
         db.close()
 

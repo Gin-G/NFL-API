@@ -40,7 +40,7 @@ def _row(r: CurrentRoster) -> dict:
 
 
 @router.get("/{team}")
-async def get_team_roster(
+def get_team_roster(
     team: str,
     position: Optional[str] = Query(None, description="Filter to QB/RB/WR/TE/..."),
     status: Optional[str] = Query("active", description="active | injured_reserve | practice_squad | suspended | all"),
@@ -60,7 +60,7 @@ async def get_team_roster(
 
 
 @router.get("/player/{gsis_id}")
-async def get_player_team(gsis_id: str, db: Session = Depends(get_db)):
+def get_player_team(gsis_id: str, db: Session = Depends(get_db)):
     """Current team/status for a player by gsis_id."""
     r = db.query(CurrentRoster).filter(CurrentRoster.gsis_id == gsis_id).first()
     if r is None:

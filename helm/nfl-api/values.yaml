@@ -8,7 +8,7 @@ webapp:
     image: docker.io/ncging/nfl-api:2026-12-31.00.35
     imagePullPolicy: Always
     port: 8000
-    memoryLimit: "1Gi"
+    memoryLimit: "1536Mi"
     memoryRequest: "256Mi"
     cpuLimit: "1"
     cpuRequest: "100m"

@@ -107,7 +107,7 @@ def compute_grades(db: Session, season: int, through_week: Optional[int] = None)
 
 
 @router.get("/{season}")
-async def get_ratings(
+def get_ratings(
     season: int,
     through_week: Optional[int] = Query(None, description="Grade as of this week (default: all completed games)"),
     db: Session = Depends(get_db),
@@ -121,7 +121,7 @@ async def get_ratings(
 
 
 @router.get("/{season}/{team}")
-async def get_team_rating(
+def get_team_rating(
     season: int, team: str,
     through_week: Optional[int] = Query(None),
     db: Session = Depends(get_db),

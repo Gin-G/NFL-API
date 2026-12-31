@@ -47,6 +47,21 @@ spec:
         {{- end }}
         ports:
         - containerPort: {{ .Values.webapp.container.port }}
+        # Without these a new pod took traffic while it was still importing
+        # pandas, and one that hung stayed in service.
+        startupProbe:
+          httpGet: {path: /health, port: {{ .Values.webapp.container.port }}}
+          periodSeconds: 5
+          failureThreshold: 60
+        readinessProbe:
+          httpGet: {path: /health, port: {{ .Values.webapp.container.port }}}
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          httpGet: {path: /health, port: {{ .Values.webapp.container.port }}}
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 6
         # The experiments token as a file: a mounted secret is updated in place
         # when OpenBao rotates it, where an env var is fixed at pod start (and
         # is absent for good if the secret appeared after the pod did, which is

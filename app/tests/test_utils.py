@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from unittest.mock import patch
 
-from api.utils import clean_data_for_json, check_grading_systems
+from api.utils import clean_data_for_json
 
 
 class TestCleanDataForJson:
@@ -82,25 +82,3 @@ class TestCleanDataForJson:
         result = clean_data_for_json(data)
         assert result[0]["val"] == 5
         assert result[1]["val"] is None
-
-
-class TestCheckGradingSystems:
-    def test_returns_dict_with_expected_keys(self):
-        result = check_grading_systems()
-        assert "player_grading" in result
-        assert "coaching_analytics" in result
-
-    def test_values_are_booleans(self):
-        result = check_grading_systems()
-        assert isinstance(result["player_grading"], bool)
-        assert isinstance(result["coaching_analytics"], bool)
-
-    def test_player_grading_false_when_import_fails(self):
-        with patch("api.utils.logger"):
-            with patch(
-                "builtins.__import__",
-                side_effect=lambda name, *a, **kw: (_ for _ in ()).throw(
-                    ImportError("mock")
-                ) if "functions.players.grading" in name else __import__(name, *a, **kw),
-            ):
-                pass  # import-level patching is tricky; the logic is exercised in integration

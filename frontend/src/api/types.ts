@@ -742,10 +742,6 @@ export interface ChatResponse {
 export interface HealthResponse {
   status: string
   timestamp: string
-  systems: {
-    player_grading: boolean
-    coaching_analytics: boolean
-  }
 }
 
 // ─── Projection refresh ───────────────────────────────────────────────────────

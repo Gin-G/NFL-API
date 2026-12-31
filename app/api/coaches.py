@@ -3,8 +3,7 @@
 Coaches API Router
 Handles all coach-related endpoints including grading.
 
-DB-first: queries the schedules table for coach win/loss records.
-Falls back to nflreadpy-based analytics when the DB is empty.
+Records come from the schedules table, play-calling from play_by_play.
 """
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -16,10 +15,7 @@ from sqlalchemy.orm import Session
 
 from .utils import (
     clean_data_for_json,
-    get_coaching_analytics,
     get_sportradar_coaches_client,
-    check_grading_systems,
-    get_current_nfl_season,
     record_summary,
 )
 from database.session import get_db
@@ -105,7 +101,7 @@ def breakdown_is_current(cached, season: int) -> bool:
 def _coaches_from_db(db: Session, seasons: Optional[List[int]] = None,
                      season_filter: Optional[int] = None) -> Optional[List[dict]]:
     """
-    Return coach list from DB, or None if the schedules table is empty.
+    Return coach list from DB, or None if those seasons have no played games.
     """
     q = db.query(Schedule)
     if season_filter is not None:
@@ -157,35 +153,11 @@ def _coaches_from_db(db: Session, seasons: Optional[List[int]] = None,
 
 
 # ---------------------------------------------------------------------------
-# Shared legacy helper (nflreadpy fallback)
-# ---------------------------------------------------------------------------
-
-def _get_coach_season_data_legacy(analytics, coach_name, season=None):
-    results = []
-    for (c, s), data in analytics.coaching_data.items():
-        if c == coach_name and (season is None or s == season):
-            games = data["games"]
-            wins = sum(1 for g in games if g["result"] == "W")
-            losses = sum(1 for g in games if g["result"] == "L")
-            total = wins + losses
-            results.append({
-                "season": s,
-                "teams": list(data["teams"]),
-                "record": f"{wins}-{losses}",
-                "wins": wins,
-                "losses": losses,
-                "win_percentage": round((wins / total * 100) if total > 0 else 0, 1),
-                "games_coached": len(games),
-            })
-    return sorted(results, key=lambda x: x["season"])
-
-
-# ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
 @router.get("/staff")
-async def get_coaching_staff(
+def get_coaching_staff(
     team: Optional[str] = Query(None, description="Filter by team abbreviation (e.g. KC)"),
 ):
     """Get current HC / OC / DC / STC for every NFL team via SportRadar."""
@@ -217,13 +189,12 @@ async def get_coaching_staff(
 
 
 @router.get("/")
-async def get_coaches(
+def get_coaches(
     season: Optional[int] = Query(None, description="Filter by season"),
     years: Optional[List[int]] = Query(None, description="Years to load data for"),
     db: Session = Depends(get_db),
 ):
     """Get all available coaches with season-by-season records."""
-    # --- DB path ---
     coaches = _coaches_from_db(db, seasons=years, season_filter=season)
     if coaches is not None:
         return {
@@ -232,39 +203,17 @@ async def get_coaches(
             "data": clean_data_for_json(coaches),
         }
 
-    # --- nflreadpy fallback ---
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["coaching_analytics"]:
-        raise HTTPException(status_code=503, detail="Coaching analytics system not available")
-
-    try:
-        analytics = get_coaching_analytics(years)
-        coach_list = analytics.get_available_coaches(season=season)
-        coach_info = [
-            {"name": c, "seasons": _get_coach_season_data_legacy(analytics, c, season)}
-            for c in coach_list
-        ]
-        return {
-            "status": "success",
-            "total_coaches": len(coach_info),
-            "data": clean_data_for_json(coach_info),
-        }
-    except Exception as e:
-        logger.error(f"Error fetching coaches: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(status_code=404, detail="No games on record for those seasons.")
 
 
 @router.get("/{coach_name}/analysis")
-async def get_coach_analysis(
+def get_coach_analysis(
     coach_name: str,
     season: Optional[int] = Query(None),
     years: Optional[List[int]] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Get coach season records and (when available) roster quality breakdown."""
-    # --- DB path (only when the DB has data for the requested seasons) ---
     q = db.query(Schedule)
     if season is not None:
         q = q.filter(Schedule.season == season)
@@ -285,64 +234,17 @@ async def get_coach_analysis(
             "defensive_analysis": {},
         }
 
-    # --- nflreadpy fallback ---
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["coaching_analytics"]:
-        raise HTTPException(status_code=503, detail="Coaching analytics system not available")
-
-    try:
-        analytics = get_coaching_analytics(years)
-        if coach_name not in analytics.get_available_coaches(season=season):
-            raise HTTPException(status_code=404, detail=f"Coach '{coach_name}' not found")
-
-        seasons_data = _get_coach_season_data_legacy(analytics, coach_name, season)
-        offensive_analysis: dict = {}
-        defensive_analysis: dict = {}
-        for entry in seasons_data:
-            s = entry["season"]
-            for team in entry["teams"]:
-                roster = analytics.analyze_roster_quality(team, s)
-                if roster:
-                    key = f"{team}_{s}"
-                    offensive_analysis[key] = {
-                        "team": team, "season": s,
-                        "qb_avg_grade": roster.get("qb_avg_grade"),
-                        "rb_avg_grade": roster.get("rb_avg_grade"),
-                        "wr_te_avg_grade": roster.get("wr_te_avg_grade"),
-                    }
-                    defensive_analysis[key] = {
-                        "team": team, "season": s,
-                        "defense_avg_grade": roster.get("defense_avg_grade"),
-                        "overall_avg_grade": roster.get("overall_avg_grade"),
-                        "roster_tier": roster.get("roster_tier"),
-                    }
-
-        return {
-            "status": "success",
-            "coach": coach_name,
-            "season": season,
-            "seasons": clean_data_for_json(seasons_data),
-            "offensive_analysis": clean_data_for_json(offensive_analysis),
-            "defensive_analysis": clean_data_for_json(defensive_analysis),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error analyzing coach {coach_name}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(status_code=404, detail="No games on record for those seasons.")
 
 
 @router.get("/{coach_name}/grades")
-async def get_coach_grades(
+def get_coach_grades(
     coach_name: str,
     season: Optional[int] = Query(None),
     years: Optional[List[int]] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Get coaching performance grades derived from win rate."""
-    # --- DB path (only when the DB has data for the requested seasons) ---
     q = db.query(Schedule)
     if season is not None:
         q = q.filter(Schedule.season == season)
@@ -383,61 +285,11 @@ async def get_coach_grades(
             "grades": clean_data_for_json(grade_entries),
         }
 
-    # --- nflreadpy fallback ---
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["coaching_analytics"]:
-        raise HTTPException(status_code=503, detail="Coaching analytics system not available")
-
-    try:
-        analytics = get_coaching_analytics(years)
-        if coach_name not in analytics.get_available_coaches(season=season):
-            raise HTTPException(status_code=404, detail=f"Coach '{coach_name}' not found")
-
-        seasons_data = _get_coach_season_data_legacy(analytics, coach_name, season)
-        if not seasons_data:
-            return {"status": "success", "coach": coach_name, "season": season,
-                    "grades": None, "data": None}
-
-        grade_entries = []
-        for entry in seasons_data:
-            win_pct = entry["win_percentage"]
-            win_score = 40 + (win_pct / 100) * 55
-            roster_scores = []
-            for team in entry["teams"]:
-                roster = analytics.analyze_roster_quality(team, entry["season"])
-                if roster and roster.get("overall_avg_grade") is not None:
-                    roster_scores.append(roster["overall_avg_grade"])
-            item = {
-                "season": entry["season"],
-                "teams": entry["teams"],
-                "record": entry["record"],
-                "win_percentage": win_pct,
-                "win_score": round(win_score, 1),
-                "win_letter_grade": analytics.get_letter_grade(win_score),
-            }
-            if roster_scores:
-                rs = sum(roster_scores) / len(roster_scores)
-                item["roster_quality_score"] = round(rs, 1)
-                item["roster_quality_grade"] = analytics.get_letter_grade(rs)
-            grade_entries.append(item)
-
-        return {
-            "status": "success",
-            "coach": coach_name,
-            "season": season,
-            "grades": clean_data_for_json(grade_entries),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error grading coach {coach_name}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(status_code=404, detail="No games on record for those seasons.")
 
 
 @router.get("/{coach_name}/tendencies")
-async def get_coach_tendencies(
+def get_coach_tendencies(
     coach_name: str,
     season: Optional[int] = Query(None, description="Season year, e.g. 2024"),
     db: Session = Depends(get_db),
@@ -620,7 +472,7 @@ def _sample_plays(db, team: str, season: int, situation: str) -> list:
 
 
 @router.get("/analytics/status")
-async def get_analytics_status(db: Session = Depends(get_db)):
+def get_analytics_status(db: Session = Depends(get_db)):
     """
     Returns the status and progress of the most recent analytics computation job.
 
@@ -659,7 +511,7 @@ async def get_analytics_status(db: Session = Depends(get_db)):
 
 
 @router.get("/{coach_name}/breakdown")
-async def get_coach_breakdown(
+def get_coach_breakdown(
     coach_name: str,
     season: Optional[int] = Query(None, description="Season year, e.g. 2024"),
     db: Session = Depends(get_db),
@@ -807,14 +659,13 @@ async def get_coach_breakdown(
 
 
 @router.post("/compare")
-async def compare_coaches(
+def compare_coaches(
     coach_names: List[str],
     season: Optional[int] = Query(None),
     years: Optional[List[int]] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Compare multiple coaches side by side."""
-    # --- DB path (only when the DB has data for the requested seasons) ---
     q = db.query(Schedule)
     if season is not None:
         q = q.filter(Schedule.season == season)
@@ -852,51 +703,4 @@ async def compare_coaches(
             "detailed_data": clean_data_for_json(comparison_data),
         }
 
-    # --- nflreadpy fallback ---
-    if years is None:
-        years = [get_current_nfl_season()]
-    systems = check_grading_systems()
-    if not systems["coaching_analytics"]:
-        raise HTTPException(status_code=503, detail="Coaching analytics system not available")
-
-    try:
-        analytics = get_coaching_analytics(years)
-        available = analytics.get_available_coaches(season=season)
-        invalid = [c for c in coach_names if c not in available]
-        if invalid:
-            raise HTTPException(status_code=404, detail=f"Coaches not found: {invalid}")
-
-        comparison_data = {}
-        for coach in coach_names:
-            seasons_data = _get_coach_season_data_legacy(analytics, coach, season)
-            total_wins = sum(s["wins"] for s in seasons_data)
-            total_losses = sum(s["losses"] for s in seasons_data)
-            total = total_wins + total_losses
-            overall_win_pct = round((total_wins / total * 100) if total else 0, 1)
-            win_score = round(40 + (overall_win_pct / 100) * 55, 1)
-            comparison_data[coach] = {
-                "seasons": seasons_data,
-                "overall_record": f"{total_wins}-{total_losses}",
-                "overall_win_percentage": overall_win_pct,
-                "win_score": win_score,
-                "win_letter_grade": analytics.get_letter_grade(win_score),
-            }
-
-        return {
-            "status": "success",
-            "coaches": coach_names,
-            "season": season,
-            "comparison_matrix": clean_data_for_json({
-                "win_percentage": {
-                    c: {"score": comparison_data[c]["overall_win_percentage"],
-                        "letter_grade": comparison_data[c]["win_letter_grade"]}
-                    for c in coach_names
-                }
-            }),
-            "detailed_data": clean_data_for_json(comparison_data),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error comparing coaches: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(status_code=404, detail="No games on record for those seasons.")

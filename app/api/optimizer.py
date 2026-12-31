@@ -346,9 +346,9 @@ def _csv_frame(text: str, source: str = "That file") -> pd.DataFrame:
     return frame
 
 
-async def _read_csv(upload: UploadFile):
+def _read_csv(upload: UploadFile):
     """``(frame, text)`` for an upload. The text goes to the database verbatim."""
-    raw = await upload.read()
+    raw = upload.file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="That file is empty.")
     if len(raw) > MAX_CSV_BYTES:
@@ -815,7 +815,7 @@ def _record_build(db, lineups, *, season: int, week: int, slate_id: Optional[int
 
 
 @router.post("/lineups")
-async def build_lineups(
+def build_lineups(
     file: Optional[UploadFile] = File(
         None, description="FanDuel slate CSV. Optional: the week's saved slate is used "
                           "when no file is sent."),
@@ -951,7 +951,7 @@ async def build_lineups(
     uploaded = file is not None and bool((getattr(file, "filename", "") or "").strip())
     slate_row = None
     if uploaded:
-        salaries, csv_text = await _read_csv(file)
+        salaries, csv_text = _read_csv(file)
     else:
         slate_row = _stored_slate(db, season, week, slate_id)
         if slate_row is None:
@@ -1912,7 +1912,7 @@ def slate_coverage(
         return {"status": "no_data", "season": season, "week": week,
                 "message": "No projections stored for that week."}
     weeks = sorted({r.week for r in rows})
-    week = week if week is not None else min(weeks)
+    week = week if week is not None else max(weeks)
     rows = [r for r in rows if r.week == week]
     by_position: dict = {}
     for r in rows:

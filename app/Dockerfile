@@ -13,7 +13,8 @@ FROM python:3.11-slim
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    MALLOC_ARENA_MAX=2
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -45,8 +46,6 @@ COPY --from=frontend-build /frontend/dist/ ./static/dashboard/
 # Create __init__.py files for proper Python module structure
 RUN touch __init__.py && \
     touch functions/__init__.py && \
-    touch functions/players/__init__.py && \
-    touch functions/coaching/__init__.py && \
     touch api/__init__.py
 
 # Expose port

@@ -6,11 +6,13 @@ Main application with modular router structure
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 from datetime import datetime
+import anyio.to_thread
 import logging
 import os
 
@@ -90,6 +92,21 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# Endpoints are plain `def`, so each runs on a worker thread and a slow one holds
+# up nobody else. Eight at a time, not the default forty: the pod has one CPU
+# and 1 GB, the database pool fifteen connections, and a season of plays in
+# pandas is over 100 MB.
+WORKER_THREADS = 8
+
+
+@app.on_event("startup")
+async def limit_worker_threads():
+    anyio.to_thread.current_default_thread_limiter().total_tokens = WORKER_THREADS
+
+
+# A season of player stats is 18 MB of JSON and a tenth of that compressed.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)
+
 # Trust X-Forwarded-Proto from nginx ingress (fixes https:// redirects for /dashboard)
 app.add_middleware(ProxySchemeMiddleware)
 
@@ -148,37 +165,13 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint"""
-    # Import here to avoid circular imports
-    from api.utils import check_grading_systems
-    
-    systems = check_grading_systems()
-    
-    return {
-        "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
-        "systems": systems
-    }
+    """Up and answering.
 
-@app.get("/debug/info")
-async def debug_info():
-    """Debug information about the API"""
-    import sys
-    import os
-    from api.utils import check_grading_systems
-    
-    return {
-        "python_path": sys.path[:3],
-        "working_directory": os.getcwd(),
-        "available_systems": check_grading_systems(),
-        "files": {
-            "functions_dir": os.path.exists("functions"),
-            "players_dir": os.path.exists("functions/players"),
-            "coaching_dir": os.path.exists("functions/coaching"),
-            "player_grading_file": os.path.exists("functions/players/grading.py"),
-            "coaching_grading_file": os.path.exists("functions/coaching/grading.py")
-        }
-    }
+    `async`, unlike the endpoints: it runs beside their worker threads, so it
+    still answers when every one of those is busy.
+    """
+    return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+
 
 class SPAStaticFiles(StaticFiles):
     """StaticFiles that falls back to index.html for React Router deep links.

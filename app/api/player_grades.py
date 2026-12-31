@@ -127,7 +127,7 @@ def compute_player_grades(db: Session, season: int, through_week: Optional[int] 
 
 
 @router.get("/{season}")
-async def get_player_grades(
+def get_player_grades(
     season: int,
     position: Optional[str] = Query(None, description="Filter to QB/RB/WR/TE"),
     through_week: Optional[int] = Query(None, description="Grade as of this week"),
@@ -145,7 +145,7 @@ async def get_player_grades(
 
 
 @router.get("/{season}/{player_id}")
-async def get_player_grade(season: int, player_id: str,
+def get_player_grade(season: int, player_id: str,
                            through_week: Optional[int] = Query(None),
                            db: Session = Depends(get_db)):
     """Grade for a single player."""

@@ -32,12 +32,6 @@ function HealthBanner() {
     >
       {healthy ? <CheckCircle size={18} /> : <XCircle size={18} />}
       <span>API {healthy ? 'healthy' : 'unavailable'}</span>
-      {data?.systems && (
-        <span className="ml-auto text-xs opacity-70">
-          Player grading: {data.systems.player_grading ? 'on' : 'off'} &nbsp;·&nbsp;
-          Coaching analytics: {data.systems.coaching_analytics ? 'on' : 'off'}
-        </span>
-      )}
     </div>
   )
 }

@@ -166,9 +166,6 @@ if [ -z "$HEALTH" ]; then
 else
   check_json "$HEALTH" "assert d['status'] == 'healthy'" "GET /health — status is 'healthy'"
   check_json "$HEALTH" "assert 'timestamp' in d" "GET /health — timestamp present"
-  check_json "$HEALTH" \
-    "assert 'player_grading' in d['systems'] and 'coaching_analytics' in d['systems']" \
-    "GET /health — systems keys present"
 fi
 
 # ─── API: Teams ───────────────────────────────────────────────────────────────

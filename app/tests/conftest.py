@@ -145,60 +145,6 @@ def sample_pbp_df():
     ])
 
 
-@pytest.fixture
-def sample_grades_df():
-    return pd.DataFrame([
-        {
-            "player_name": "Patrick Mahomes", "position": "QB",
-            "numeric_grade": 96.5, "letter_grade": "A+",
-            "games_played": 17, "grade_category": "QB",
-        },
-        {
-            "player_name": "Travis Kelce", "position": "TE",
-            "numeric_grade": 91.2, "letter_grade": "A",
-            "games_played": 15, "grade_category": "TE",
-        },
-    ])
-
-
-# ---------------------------------------------------------------------------
-# Mock coaching analytics
-# ---------------------------------------------------------------------------
-
-@pytest.fixture
-def mock_coaching_analytics():
-    analytics = MagicMock()
-    analytics.get_available_coaches.return_value = ["Andy Reid", "Kyle Shanahan"]
-    analytics.coaching_data = {
-        ("Andy Reid", 2023): {
-            "teams": {"KC"},
-            "games": [
-                {"result": "W"}, {"result": "W"}, {"result": "L"},
-                {"result": "W"}, {"result": None},
-            ],
-        },
-        ("Kyle Shanahan", 2023): {
-            "teams": {"SF"},
-            "games": [
-                {"result": "W"}, {"result": "W"}, {"result": "W"},
-            ],
-        },
-    }
-    analytics.analyze_roster_quality.return_value = {
-        "overall_avg_grade": 75.0,
-        "roster_tier": "Good",
-        "qb_avg_grade": 85.0,
-        "rb_avg_grade": 72.0,
-        "wr_te_avg_grade": 78.0,
-        "defense_avg_grade": 70.0,
-    }
-    analytics.get_letter_grade.side_effect = lambda score: (
-        "A+" if score >= 95 else "A" if score >= 90 else "B+" if score >= 85
-        else "B" if score >= 75 else "C"
-    )
-    return analytics
-
-
 # ---------------------------------------------------------------------------
 # Test client — injects an empty in-memory SQLite DB via get_db override.
 # Routers find the DB empty and fall through to nflreadpy, which existing

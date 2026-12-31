@@ -23,7 +23,7 @@ _NO_DATA = {"status": "no_data", "total_plays": 0, "data": []}
 
 
 @router.get("/")
-async def get_pbp(
+def get_pbp(
     game_id: Optional[str] = Query(None, description="Return all plays for a specific game"),
     season: Optional[int] = Query(None, description="Season year, e.g. 2024"),
     week: Optional[int] = Query(None, description="Week number (1-22)"),

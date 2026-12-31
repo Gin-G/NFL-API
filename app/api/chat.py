@@ -403,31 +403,10 @@ def _execute_tool(name: str, inputs: dict, db: Session = None):
             return clean_data_for_json(teams)
 
         elif name == "get_coaches":
-            from .utils import get_coaching_analytics
-            years = inputs.get("years") or [get_current_nfl_season()]
-            analytics = get_coaching_analytics(years)
-            coaches = analytics.get_available_coaches()
-            result = []
-            for coach in coaches[:30]:
-                seasons = []
-                for (c, s), data in analytics.coaching_data.items():
-                    if c == coach:
-                        games = data["games"]
-                        wins = sum(1 for g in games if g["result"] == "W")
-                        losses = sum(1 for g in games if g["result"] == "L")
-                        total = wins + losses
-                        seasons.append({
-                            "season": s,
-                            "teams": list(data["teams"]),
-                            "wins": wins,
-                            "losses": losses,
-                            "win_pct": round(wins / total * 100, 1) if total > 0 else 0,
-                        })
-                result.append({
-                    "name": coach,
-                    "seasons": sorted(seasons, key=lambda x: x["season"]),
-                })
-            return result
+            from .coaches import _coaches_from_db
+            coaches = _coaches_from_db(
+                db, seasons=inputs.get("years") or [get_current_nfl_season()]) or []
+            return coaches[:32]
 
         elif name == "get_coach_breakdown":
             from .coaching_pbp import (
@@ -630,7 +609,7 @@ class ChatResponse(BaseModel):
 # ── Endpoint ──────────────────────────────────────────────────────────────────
 
 @router.post("/", response_model=ChatResponse)
-async def chat(request: ChatRequest, db: Session = Depends(get_db)):
+def chat(request: ChatRequest, db: Session = Depends(get_db)):
     """LLM-powered chat endpoint. Requires ANTHROPIC_API_KEY environment variable."""
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:

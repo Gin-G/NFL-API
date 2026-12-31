@@ -32,52 +32,16 @@ class TestRootEndpoint:
 
 class TestHealthEndpoint:
     def test_returns_200(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False
-        }):
-            response = client.get("/health")
+        response = client.get("/health")
         assert response.status_code == 200
 
     def test_status_healthy(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False
-        }):
-            body = client.get("/health").json()
+        body = client.get("/health").json()
         assert body["status"] == "healthy"
 
     def test_has_timestamp(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False
-        }):
-            body = client.get("/health").json()
+        body = client.get("/health").json()
         assert "timestamp" in body
-
-    def test_has_systems(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": True, "coaching_analytics": False
-        }):
-            body = client.get("/health").json()
-        assert "systems" in body
-
-
-class TestDebugEndpoint:
-    def test_returns_200(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False
-        }):
-            response = client.get("/debug/info")
-        assert response.status_code == 200
-
-    def test_has_expected_keys(self, client):
-        with patch("api.utils.check_grading_systems", return_value={
-            "player_grading": False, "coaching_analytics": False
-        }):
-            body = client.get("/debug/info").json()
-        assert "python_path" in body
-        assert "working_directory" in body
-        assert "available_systems" in body
-        assert "files" in body
-
 
 class TestLightMigrations:
     """Columns added to a model after its table exists.

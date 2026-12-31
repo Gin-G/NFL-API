@@ -32,7 +32,7 @@ router = APIRouter()
 
 
 @router.get("/")
-async def get_teams(db: Session = Depends(get_db)):
+def get_teams(db: Session = Depends(get_db)):
     """Get all NFL teams."""
     try:
         rows = []
@@ -153,7 +153,7 @@ def get_team_snap_counts(
 
 
 @router.get("/{team_abbr}/results")
-async def get_team_results(
+def get_team_results(
     team_abbr: str,
     season: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -212,7 +212,7 @@ async def get_team_results(
 
 
 @router.get("/{team_abbr}/fpa")
-async def get_team_fpa_detail(
+def get_team_fpa_detail(
     team_abbr: str,
     season: Optional[int] = None,
     position: Optional[str] = None,
@@ -249,7 +249,7 @@ async def get_team_fpa_detail(
 
 
 @router.get("/{team_abbr}")
-async def get_team_details(team_abbr: str, db: Session = Depends(get_db)):
+def get_team_details(team_abbr: str, db: Session = Depends(get_db)):
     """Get details for a specific team."""
     try:
         row = None
