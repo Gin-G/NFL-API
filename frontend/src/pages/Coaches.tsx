@@ -213,10 +213,10 @@ function CoachCard({ coach, onClick }: { coach: Coach; onClick: () => void }) {
   const latestSeason = coach.seasons[coach.seasons.length - 1]
   const totalWins = coach.seasons.reduce((acc, s) => acc + s.wins, 0)
   const totalLosses = coach.seasons.reduce((acc, s) => acc + s.losses, 0)
+  const totalTies = coach.seasons.reduce((acc, s) => acc + (s.ties ?? 0), 0)
+  const games = totalWins + totalLosses + totalTies
   const overallWinPct =
-    totalWins + totalLosses > 0
-      ? ((totalWins / (totalWins + totalLosses)) * 100).toFixed(1)
-      : '—'
+    games > 0 ? (((totalWins + totalTies / 2) / games) * 100).toFixed(1) : '—'
 
   return (
     <button
@@ -237,7 +237,7 @@ function CoachCard({ coach, onClick }: { coach: Coach; onClick: () => void }) {
       <div className="flex gap-4 text-sm">
         <div>
           <p className="text-slate-400 text-xs">Overall</p>
-          <p className="text-white font-bold">{totalWins}–{totalLosses}</p>
+          <p className="text-white font-bold">{totalWins}–{totalLosses}{totalTies > 0 && `–${totalTies}`}</p>
         </div>
         <div>
           <p className="text-slate-400 text-xs">Win %</p>

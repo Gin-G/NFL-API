@@ -19,6 +19,7 @@ from .utils import (
     _to_pandas,
     _orm_to_dict,
     get_current_nfl_season,
+    record_summary,
     load_schedules_df,
     load_weekly_stats_df,
 )
@@ -57,6 +58,28 @@ async def get_teams(db: Session = Depends(get_db)):
     except Exception as e:
         logger.error("Error fetching teams: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/records")
+def get_team_records(season: Optional[int] = None, db: Session = Depends(get_db)):
+    """Every team's regular-season record, ties counted, from completed games."""
+    if season is None:
+        season = get_current_nfl_season()
+    games = db.query(
+        Schedule.home_team, Schedule.away_team, Schedule.home_score, Schedule.away_score,
+    ).filter(
+        Schedule.season == season,
+        (Schedule.game_type == "REG") | Schedule.game_type.is_(None),
+        Schedule.home_score.isnot(None), Schedule.away_score.isnot(None),
+    ).all()
+    tally: dict = {}
+    for home, away, hs, as_ in games:
+        for team, us, them in ((home, hs, as_), (away, as_, hs)):
+            row = tally.setdefault(team, [0, 0, 0])
+            row[0 if us > them else 1 if us < them else 2] += 1
+    data = [{"team": t, **record_summary(*r), "games": sum(r)} for t, r in sorted(tally.items())]
+    return {"status": "success" if data else "no_data", "season": season,
+            "total_teams": len(data), "data": data}
 
 
 @router.get("/{team_abbr}/depth-chart")

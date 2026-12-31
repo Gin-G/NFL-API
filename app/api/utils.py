@@ -23,6 +23,16 @@ def _to_pandas(df):
     return df.to_pandas() if hasattr(df, "to_pandas") else df
 
 
+def record_summary(wins: int, losses: int, ties: int = 0) -> dict:
+    """A win-loss record the way standings print it: 5-9-1, a tie as half a win."""
+    games = wins + losses + ties
+    return {
+        "wins": wins, "losses": losses, "ties": ties,
+        "record": f"{wins}-{losses}" + (f"-{ties}" if ties else ""),
+        "win_percentage": round((wins + ties / 2) / games * 100, 1) if games else 0,
+    }
+
+
 def get_current_nfl_season() -> int:
     """Return the year of the current or most recently completed NFL season.
 

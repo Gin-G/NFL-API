@@ -421,3 +421,54 @@ class TestBreakdownCache:
         self._setup(db_session)
         body = client.get("/coaches/Andy%20Reid/breakdown?season=2024").json()
         assert body["data"][0]["strengths"] == ["Pass-heavy offense"]
+
+
+def _game(week, home, away, hs, as_, game_type="REG", season=2025):
+    from database.models import Schedule
+    coaches = {"GB": "Matt LaFleur", "DAL": "Brian Schottenheimer", "CHI": "Ben Johnson"}
+    return Schedule(game_id=f"{season}_{week}_{away}_{home}_rec", season=season, week=week,
+                    game_type=game_type, home_team=home, away_team=away, home_score=hs,
+                    away_score=as_, home_coach=coaches[home], away_coach=coaches[away])
+
+
+class TestRecordsCountTiesAndSetPlayoffsApart:
+    def _seed(self, db):
+        db.add_all([_game(1, "GB", "CHI", 20, 10), _game(4, "DAL", "GB", 40, 40),
+                    _game(5, "CHI", "GB", 31, 27), _game(19, "CHI", "GB", 31, 27, "WC"),
+                    _game(18, "GB", "DAL", None, None)])
+        db.flush()
+
+    def test_coach_season(self, client, db_session):
+        self._seed(db_session)
+        rows = {c["name"]: c for c in client.get("/coaches/?season=2025").json()["data"]}
+        season = rows["Matt LaFleur"]["seasons"][0]
+        assert season["record"] == "1-1-1" and season["win_percentage"] == 50.0
+        assert season["playoff_losses"] == 1 and season["games_coached"] == 3
+        assert rows["Matt LaFleur"]["career"]["record"] == "1-1-1"
+        assert rows["Ben Johnson"]["seasons"][0]["record"] == "1-1"
+
+    def test_the_grade_still_counts_the_playoffs(self, client, db_session):
+        self._seed(db_session)
+        grade, = client.get("/coaches/Ben Johnson/grades?season=2025").json()["grades"]
+        assert grade["win_score"] == 76.7        # 2 of 3 decided games
+
+    def test_team_records_agree(self, client, db_session):
+        self._seed(db_session)
+        body = client.get("/teams/records?season=2025").json()
+        assert {r["team"]: r["record"] for r in body["data"]} == {
+            "GB": "1-1-1", "DAL": "0-0-1", "CHI": "1-1"}
+
+    def test_no_games_is_no_data(self, client):
+        assert client.get("/teams/records?season=1950").json()["status"] == "no_data"
+
+
+def test_a_breakdown_is_final_only_once_its_season_is():
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace as Row
+    from api.coaches import breakdown_is_current
+    now = datetime.utcnow()
+    old = Row(computed_at=now - timedelta(days=3))
+    assert not breakdown_is_current(None, 2020)
+    assert breakdown_is_current(old, 2020)
+    assert not breakdown_is_current(old, now.year)
+    assert breakdown_is_current(Row(computed_at=now), now.year)

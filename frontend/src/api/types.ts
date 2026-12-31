@@ -155,6 +155,7 @@ export interface CoachSeason {
   record: string
   wins: number
   losses: number
+  ties?: number
   win_percentage: number
   games_coached: number
 }

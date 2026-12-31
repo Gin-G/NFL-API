@@ -8,6 +8,7 @@ Falls back to nflreadpy-based analytics when the DB is empty.
 """
 
 from fastapi import APIRouter, HTTPException, Query, Depends
+from datetime import datetime, timedelta
 from typing import List, Optional
 import logging
 from sqlalchemy import func, or_, text
@@ -19,6 +20,7 @@ from .utils import (
     get_sportradar_coaches_client,
     check_grading_systems,
     get_current_nfl_season,
+    record_summary,
 )
 from database.session import get_db
 from database.models import AnalyticsJobStatus, CoachSeasonAnalytics, Schedule
@@ -35,7 +37,8 @@ def _build_coaching_records(schedules):
     """
     Build coach records from a list of Schedule ORM rows.
 
-    Returns: {coach_name: {season: {"wins": int, "losses": int, "teams": set}}}
+    Returns: {coach_name: {season: {"wins", "losses", "ties", "playoff_wins",
+    "playoff_losses", "teams"}}}. Wins, losses and ties are the regular season's.
     Only counts completed games (both scores present).
     """
     records: dict = {}
@@ -51,33 +54,52 @@ def _build_coaching_records(schedules):
             if not coach:
                 continue
             season_map = records.setdefault(coach, {})
-            entry = season_map.setdefault(g.season, {"wins": 0, "losses": 0, "teams": set()})
+            entry = season_map.setdefault(g.season, {
+                "wins": 0, "losses": 0, "ties": 0,
+                "playoff_wins": 0, "playoff_losses": 0, "teams": set()})
             entry["teams"].add(team)
-            if not tie:
-                if won:
-                    entry["wins"] += 1
-                else:
-                    entry["losses"] += 1
+            outcome = "ties" if tie else "wins" if won else "losses"
+            if g.game_type not in (None, "REG"):
+                outcome = f"playoff_{outcome}"
+            entry[outcome] += 1
     return records
 
 
 def _format_seasons(season_records: dict) -> list:
-    """Convert {season: {wins, losses, teams}} → sorted list of season dicts."""
-    result = []
-    for season, data in sorted(season_records.items()):
-        wins = data["wins"]
-        losses = data["losses"]
-        total = wins + losses
-        result.append({
-            "season": season,
-            "teams": sorted(data["teams"]),
-            "record": f"{wins}-{losses}",
-            "wins": wins,
-            "losses": losses,
-            "win_percentage": round((wins / total * 100) if total > 0 else 0, 1),
-            "games_coached": total,
-        })
-    return result
+    """Convert _build_coaching_records' seasons → sorted list of season dicts."""
+    return [{
+        "season": season,
+        "teams": sorted(data["teams"]),
+        **record_summary(data["wins"], data["losses"], data["ties"]),
+        "games_coached": data["wins"] + data["losses"] + data["ties"],
+        "playoff_wins": data["playoff_wins"],
+        "playoff_losses": data["playoff_losses"],
+    } for season, data in sorted(season_records.items())]
+
+
+def _career(seasons: list) -> dict:
+    """Regular-season totals over _format_seasons rows."""
+    return record_summary(*(sum(s[k] for s in seasons) for k in ("wins", "losses", "ties")))
+
+
+def _win_score(seasons: list) -> float:
+    """40-95 from the share of decided games won, playoffs included."""
+    wins = sum(s["wins"] + s["playoff_wins"] for s in seasons)
+    losses = sum(s["losses"] + s["playoff_losses"] for s in seasons)
+    pct = round(wins / (wins + losses) * 100, 1) if wins + losses else 0
+    return round(40 + (pct / 100) * 55, 1)
+
+
+# A season's breakdown is final once the season is; until then it is a day old at most.
+_BREAKDOWN_TTL = timedelta(days=1)
+
+
+def breakdown_is_current(cached, season: int) -> bool:
+    """Whether a cached coach_season_analytics row can still be served."""
+    if cached is None or cached.computed_at is None:
+        return False
+    return (cached.computed_at >= datetime(season + 1, 3, 1)
+            or datetime.utcnow() - cached.computed_at < _BREAKDOWN_TTL)
 
 
 def _coaches_from_db(db: Session, seasons: Optional[List[int]] = None,
@@ -123,10 +145,12 @@ def _coaches_from_db(db: Session, seasons: Optional[List[int]] = None,
 
     result = []
     for coach, season_map in records.items():
+        seasons_data = _format_seasons(season_map)
         result.append({
             "name": coach,
             "is_active": coach_global_max.get(coach, 0) == max_season,
-            "seasons": _format_seasons(season_map),
+            "career": _career(seasons_data),
+            "seasons": seasons_data,
         })
     result.sort(key=lambda c: c["name"])
     return result
@@ -334,7 +358,7 @@ async def get_coach_grades(
         grade_entries = []
         for entry in seasons_data:
             win_pct = entry["win_percentage"]
-            win_score = round(40 + (win_pct / 100) * 55, 1)
+            win_score = _win_score([entry])
             letter = (
                 "A+" if win_score >= 95 else "A" if win_score >= 90 else
                 "A-" if win_score >= 85 else "B+" if win_score >= 80 else
@@ -695,7 +719,7 @@ async def get_coach_breakdown(
     for s, team in sorted(season_team_pairs):
         # Cache lookup — instant if pre-computed
         cached = db.get(CoachSeasonAnalytics, (coach_name, s, team))
-        if cached is not None:
+        if breakdown_is_current(cached, s):
             results.append(json.loads(cached.breakdown_json))
             continue
 
@@ -766,6 +790,7 @@ async def get_coach_breakdown(
                 season=s,
                 team=team,
                 breakdown_json=json.dumps(result_entry, default=str),
+                computed_at=datetime.utcnow(),
             ))
             db.commit()
         except Exception:
@@ -805,16 +830,12 @@ async def compare_coaches(
         comparison_data = {}
         for coach in coach_names:
             seasons_data = _format_seasons(records[coach])
-            total_wins = sum(s["wins"] for s in seasons_data)
-            total_losses = sum(s["losses"] for s in seasons_data)
-            total = total_wins + total_losses
-            overall_win_pct = round((total_wins / total * 100) if total else 0, 1)
-            win_score = round(40 + (overall_win_pct / 100) * 55, 1)
+            career = _career(seasons_data)
             comparison_data[coach] = {
                 "seasons": seasons_data,
-                "overall_record": f"{total_wins}-{total_losses}",
-                "overall_win_percentage": overall_win_pct,
-                "win_score": win_score,
+                "overall_record": career["record"],
+                "overall_win_percentage": career["win_percentage"],
+                "win_score": _win_score(seasons_data),
             }
 
         return {

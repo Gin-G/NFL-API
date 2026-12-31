@@ -128,6 +128,7 @@ def _update_job(db, job, **kwargs):
 
 
 def run(db, pairs: list, force: bool, job) -> None:
+    from api.coaches import breakdown_is_current
     from database.models import CoachSeasonAnalytics
 
     total = len(pairs)
@@ -150,10 +151,10 @@ def run(db, pairs: list, force: bool, job) -> None:
             _update_job(db, job, skipped_entries=job.skipped_entries + 1)
             continue
 
-        # Skip if already cached (unless force)
+        # Skip if already cached and final (unless force)
         if not force:
             existing = db.get(CoachSeasonAnalytics, (coach_name, season, team))
-            if existing is not None:
+            if breakdown_is_current(existing, season):
                 _update_job(db, job, skipped_entries=job.skipped_entries + 1)
                 if idx % 50 == 0:
                     done = job.processed_entries + job.skipped_entries
@@ -169,6 +170,7 @@ def run(db, pairs: list, force: bool, job) -> None:
                 season=season,
                 team=team,
                 breakdown_json=json.dumps(blob, default=str),
+                computed_at=datetime.utcnow(),
             ))
             db.commit()
             new_processed = job.processed_entries + 1
