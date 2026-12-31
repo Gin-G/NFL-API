@@ -12,6 +12,8 @@ Roster enrichment is DB-first from `player_rosters`.
 """
 
 import logging
+import threading
+import time
 from collections import defaultdict
 from typing import Optional
 
@@ -421,20 +423,43 @@ def _pbp_fingerprint(db: Session, season: int):
 
 def cached_weekly_series(db: Session, season: int) -> tuple[list, list]:
     """`weekly_series` for a season, recomputed only when the plays change."""
-    import time
     fingerprint = _pbp_fingerprint(db, season)
     hit = _weekly_cache.get(season)
     now = time.time()
     if (hit and fingerprint is not None and hit["fingerprint"] == fingerprint
             and now - hit["at"] < WEEKLY_CACHE_SECONDS):
         return hit["weeks"], hit["players"]
-    weeks, players = weekly_series(_enriched_opportunities(db, season))
+    weeks, players = weekly_series(season_opportunities(db, season, fingerprint))
     # Nothing is kept without a fingerprint: then there is no way to know when
     # it has gone stale, and a stale chart is worse than a slow one.
     if fingerprint is not None and players:
         _weekly_cache[season] = {"fingerprint": fingerprint, "at": now,
                                  "weeks": weeks, "players": players}
     return weeks, players
+
+
+_season_cache: dict = {}
+_season_lock = threading.Lock()
+
+
+def season_opportunities(db: Session, season: int, fingerprint=None) -> pd.DataFrame:
+    """A season's `_enriched_opportunities`, kept on the weekly series' terms.
+
+    The three endpoints read the same records, and a page asks for all three.
+    The lock makes the second and third wait for the first one's walk instead
+    of each starting their own. Callers get a copy.
+    """
+    with _season_lock:
+        fingerprint = fingerprint or _pbp_fingerprint(db, season)
+        hit = _season_cache.get(season)
+        now = time.time()
+        if (hit and fingerprint is not None and hit[0] == fingerprint
+                and now - hit[1] < WEEKLY_CACHE_SECONDS):
+            return hit[2].copy()
+        df = _enriched_opportunities(db, season)
+        if fingerprint is not None and not df.empty:
+            _season_cache[season] = (fingerprint, now, df)
+        return df.copy()
 
 
 def _enriched_opportunities(db: Session, season: int, week: Optional[int] = None) -> pd.DataFrame:
@@ -447,7 +472,7 @@ def _enriched_opportunities(db: Session, season: int, week: Optional[int] = None
     return add_roster_info(opp_df, roster_df)
 
 
-def _opp_row(s: pd.Series) -> dict:
+def _opp_row(s: dict) -> dict:
     row = {
         "player_id": s.get("player_id"),
         "player_name": s.get("player_display_name") or s.get("player_name") or s.get("player_id"),
@@ -475,7 +500,8 @@ def get_opportunities(
     """Per-player-week opportunity metrics computed from play-by-play."""
     season = season or get_current_nfl_season()
     try:
-        opp_df = _enriched_opportunities(db, season, week=week)
+        opp_df = (season_opportunities(db, season) if week is None
+                  else _enriched_opportunities(db, season, week=week))
     except Exception as e:
         logger.error("Error computing opportunities: %s", e)
         return {"status": "no_data", "season": season, "total_records": 0, "data": []}
@@ -486,7 +512,7 @@ def get_opportunities(
     if team:
         opp_df = opp_df[opp_df["team"] == team.upper()]
 
-    data = [_opp_row(s) for _, s in opp_df.iterrows()]
+    data = [_opp_row(s) for s in opp_df.to_dict("records")]
     if not data:
         return {"status": "no_data", "season": season, "total_records": 0, "data": []}
     return {
@@ -506,7 +532,7 @@ def get_opportunity_trends(
     """Per-player opportunity trend summary (players with >= 2 weeks played)."""
     season = season or get_current_nfl_season()
     try:
-        opp_df = _enriched_opportunities(db, season)
+        opp_df = season_opportunities(db, season)
     except Exception as e:
         logger.error("Error computing opportunity trends: %s", e)
         return {"status": "no_data", "season": season, "total_players": 0, "data": []}

@@ -341,8 +341,10 @@ class TestWeeklyEndpoint:
 @pytest.fixture(autouse=True)
 def _fresh_weekly_cache():
     opp_mod._weekly_cache.clear()
+    opp_mod._season_cache.clear()
     yield
     opp_mod._weekly_cache.clear()
+    opp_mod._season_cache.clear()
 
 
 class TestQuarterbacks:
@@ -420,3 +422,19 @@ class TestWeeklyCache:
         opp_client.get("/opportunities/weekly/?season=2024&team=BUF&min_per_game=0")
         body = opp_client.get("/opportunities/weekly/?season=2024&min_per_game=0").json()
         assert {p["player_id"] for p in body["data"]} >= {"REC_A", "RUSH_B"}
+
+
+def test_the_three_endpoints_share_one_walk(opp_client, monkeypatch):
+    opp_mod._weekly_cache.clear()
+    opp_mod._season_cache.clear()
+    walks = []
+    real = opp_mod._enriched_opportunities
+    monkeypatch.setattr(opp_mod, "_enriched_opportunities",
+                        lambda *a, **k: walks.append(1) or real(*a, **k))
+    first = opp_client.get("/opportunities/?season=2024").json()
+    for part in ("trends/", "weekly/", ""):
+        assert opp_client.get(f"/opportunities/{part}?season=2024").status_code == 200
+    assert walks == [1]
+    assert opp_client.get("/opportunities/?season=2024").json() == first
+    opp_mod._weekly_cache.clear()
+    opp_mod._season_cache.clear()
