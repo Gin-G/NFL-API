@@ -56,7 +56,7 @@ NickKnows is a presentation layer over this API. When a page there needs a numbe
 
 - [x] Serve every number NickKnows still computes in pandas, so its NFL pages only read the API
 - [x] NickKnows roster, schedule and team schedule links work and no longer go through www
-- [ ] www.nickknows.net drops the path and lands on the home page (a Cloudflare redirect rule); keep the path
+- [x] www.nickknows.net keeps the path when it redirects (Cloudflare rule)
 - [x] NickKnows broken pages: play-by-play is a 500 (read /pbp/), player snap history errors on total_snaps, coach pages read the wrong keys and time out
 - [x] NickKnows team pages: fantasy points against is averaged per player but labelled per game (GB WR 7.4, really 32.5); read /fpa/
 - [x] Add a team record to the API (regular season, ties counted) and use it on the NickKnows team and coaches pages, which disagree on ties
