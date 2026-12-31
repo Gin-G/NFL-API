@@ -273,6 +273,28 @@ class TestTeamFPADetail:
         assert body["data"][0]["fantasy_points_ppr"] == 10.0
 
 
+# ── /teams/{abbr}/snap-counts ─────────────────────────────────────────────────
+
+class TestTeamSnapCounts:
+    def test_totals_per_player(self, client, db_session):
+        from database.models import SnapCount
+        db_session.add_all([
+            SnapCount(player_id="T", season=2025, week=1, team="JAX", player_name="Two Way",
+                      position="CB", offense_snaps=40, defense_snaps=None, st_snaps=1),
+            SnapCount(player_id="T", season=2025, week=2, team="JAX", player_name="Two Way",
+                      position="WR", offense_snaps=50, defense_snaps=10, st_snaps=0),
+            SnapCount(player_id="C", season=2025, week=1, team="JAX", player_name="Center",
+                      position="C", offense_snaps=70, defense_snaps=0, st_snaps=5)])
+        db_session.flush()
+        body = client.get("/teams/JAX/snap-counts?season=2025").json()
+        assert body["totals"] == [
+            {"player_id": "T", "player_name": "Two Way", "position": "WR", "games": 2,
+             "offense_snaps": 90, "defense_snaps": 10, "st_snaps": 1, "total_snaps": 101},
+            {"player_id": "C", "player_name": "Center", "position": "C", "games": 1,
+             "offense_snaps": 70, "defense_snaps": 0, "st_snaps": 5, "total_snaps": 75}]
+        assert {r["total_snaps"] for r in body["data"]} == {41, 60, 75}
+
+
 # ── /teams/{abbr}/results ─────────────────────────────────────────────────────
 
 class TestTeamResults:

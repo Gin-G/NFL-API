@@ -117,19 +117,38 @@ def get_team_snap_counts(
     week: Optional[int] = None,
     db: Session = Depends(get_db),
 ):
-    """Get snap counts for a team in a given season (optionally filtered by week)."""
+    """Snap counts for a team's season (or one week), with `totals` per player.
+
+    Totals are ordered by snaps in all phases and cover the weeks returned.
+    """
     abbr = team_abbr.upper()
     q = db.query(SnapCount).filter(SnapCount.team == abbr, SnapCount.season == season)
     if week is not None:
         q = q.filter(SnapCount.week == week)
     rows = q.order_by(SnapCount.week, SnapCount.offense_snaps.desc()).all()
     if not rows:
-        return {"status": "no_data", "data": [], "message": "No snap count data available"}
+        return {"status": "no_data", "data": [], "totals": [],
+                "message": "No snap count data available"}
+    phases = ("offense_snaps", "defense_snaps", "st_snaps")
+    totals: dict = {}
+    data = []
+    for r in rows:
+        snaps = {p: int(getattr(r, p) or 0) for p in phases}
+        data.append({**_orm_to_dict(r), "total_snaps": sum(snaps.values())})
+        t = totals.setdefault(r.player_id, {
+            "player_id": r.player_id, "player_name": r.player_name, "games": 0,
+            **dict.fromkeys(phases, 0), "total_snaps": 0})
+        t["position"] = r.position  # rows run by week, so the latest
+        t["games"] += 1
+        for p in phases:
+            t[p] += snaps[p]
+        t["total_snaps"] += sum(snaps.values())
     return {
         "status": "success",
         "team": abbr,
         "season": season,
-        "data": [_orm_to_dict(r) for r in rows],
+        "data": data,
+        "totals": sorted(totals.values(), key=lambda t: -t["total_snaps"]),
     }
 
 
