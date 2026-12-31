@@ -5,7 +5,7 @@ webapp:
   path: /
   replicaCount: 1
   container:
-    image: docker.io/ncging/nfl-api:2026-12-31.00.17
+    image: docker.io/ncging/nfl-api:2026-12-31.00.35
     imagePullPolicy: Always
     port: 8000
     memoryLimit: "1Gi"
